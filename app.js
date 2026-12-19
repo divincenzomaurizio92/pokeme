@@ -1,0 +1,1557 @@
+'use strict';
+/* PokeME — catalogo delle carte Pokémon di famiglia.
+   Una sola collezione per tutti. I dati stanno sul telefono (IndexedDB) e, con l'accesso,
+   si sincronizzano con DR HUB (cloud.js). Il catalogo delle carte arriva da TCGdex.
+
+   Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
+   manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
+const APP_VERSION = 4;
+
+const API = 'https://api.tcgdex.net/v2/';
+const DAY = 864e5;
+const LANGS = { it: 'Italiano', en: 'Inglese', ja: 'Giapponese' };
+const LANG_SHORT = { it: 'IT', en: 'EN', ja: 'JA' };
+const CONDS = [['MT', 'Mint'], ['NM', 'Near Mint'], ['EX', 'Excellent'], ['GD', 'Good'], ['LP', 'Light Played'], ['PL', 'Played'], ['PO', 'Poor']];
+const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: 'Prima edizione' };
+/* Tipo e rarità arrivano da TCGdex nella lingua della carta (Pokémon/Pokemon, Comune/Common…):
+   si mostrano e si filtrano sempre con il nome italiano, così non compaiono due volte. */
+const CATEGORY_IT = { pokemon: 'Pokémon', 'pokémon': 'Pokémon', trainer: 'Allenatore', allenatore: 'Allenatore', energy: 'Energia', energia: 'Energia' };
+const RARITY_IT = {
+  'common': 'Comune', 'uncommon': 'Non comune', 'rare': 'Rara', 'holo rare': 'Olografica Rara', 'rare holo': 'Olografica Rara',
+  'holo rare v': 'Olografica Rara V', 'holo rare vmax': 'Olografica Rara VMAX', 'holo rare vstar': 'Olografica Rara VSTAR',
+  'double rare': 'Rara doppia', 'illustration rare': 'Rara illustrazione', 'special illustration rare': 'Rara illustrazione speciale',
+  'hyper rare': 'Rara iper', 'secret rare': 'Rara segreta', 'segreto rara': 'Rara segreta', 'ultra rare': 'Ultrarara',
+  'shiny ultra rare': 'Ultrarara cromatica', 'ultrarara cromatica': 'Ultrarara cromatica', 'shiny rare': 'Rara cromatica',
+  'radiant rare': 'Rara lucente', 'rara lucente': 'Rara lucente', 'ace spec rare': 'Rara Asso Tattico', 'rara asso tattico': 'Rara Asso Tattico',
+  'black white rare': 'Rara Bianco e Nero', 'full art trainer': "Allenatore d'arte completa", 'mega hyper rare': 'Mega Iper Rara',
+  'mega iper raro': 'Mega Iper Rara', 'none': 'Nessuna', 'nessuna': 'Nessuna',
+};
+const catLabel = (c) => (c ? CATEGORY_IT[String(c).toLowerCase()] || c : '');
+const rarLabel = (r) => { if (!r) return ''; const v = RARITY_IT[String(r).toLowerCase()] || r; return v.charAt(0).toUpperCase() + v.slice(1); };
+const PLACE_KINDS = ['Raccoglitore', 'Scatola', 'Mazzo'];
+
+/* ================= UTILITÀ ================= */
+const $ = (id) => document.getElementById(id);
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+const eurFmt = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
+const numFmt = new Intl.NumberFormat('it-IT');
+function money(n) { return n == null || isNaN(n) ? '—' : eurFmt.format(n); }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function pref(key, fallback) { try { const v = localStorage.getItem('pokeme.' + key); return v == null ? fallback : JSON.parse(v); } catch (e) { return fallback; } }
+function setPref(key, value) { try { localStorage.setItem('pokeme.' + key, JSON.stringify(value)); } catch (e) { /* niente */ } }
+async function pool(list, n, fn) {
+  let i = 0;
+  const run = async () => { while (i < list.length) { const x = list[i++]; await fn(x); } };
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, run));
+}
+/* Numero della carta senza zeri davanti: «025» e «25» sono la stessa carta, «TG05» e «tg5» anche. */
+function normNum(s) {
+  s = String(s || '').trim().toLowerCase().split('/')[0].trim();
+  if (/^\d+$/.test(s)) return String(parseInt(s, 10));
+  return s.replace(/^([a-z]+)0+(\d)/, '$1$2');
+}
+function isBase(n, official) { return /^\d+$/.test(String(n)) && parseInt(n, 10) <= official; }
+function numSort(a, b) {
+  const na = parseInt(a, 10), nb = parseInt(b, 10);
+  if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+  return String(a).localeCompare(String(b), 'it', { numeric: true });
+}
+
+let toastTimer;
+function toast(msg, action) {
+  const el = $('toast');
+  el.innerHTML = esc(msg) + (action ? `<button type="button">${esc(action.label)}</button>` : '');
+  el.style.pointerEvents = action ? 'auto' : 'none';
+  if (action) el.querySelector('button').onclick = () => { el.classList.remove('show'); action.run(); };
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.classList.remove('show'); el.style.pointerEvents = 'none'; }, action ? 5000 : 2600);
+}
+
+/* ================= ARCHIVIO SUL TELEFONO =================
+   IndexedDB con due cassetti: «kv» per la collezione e i prezzi, «cache» per il catalogo scaricato.
+   Se un salvataggio non riesce compare un avviso fisso finché il successivo non va a buon fine. */
+const IDB_NAME = 'pokeme';
+const STORAGE_KEY = 'pokeme.v1';
+let idb = null, persistOk = true, persistBusy = null, persistAgain = false;
+let stateReadyResolve;
+const stateReady = new Promise((r) => { stateReadyResolve = r; });
+let state = { items: [], places: [], binders: { list: [], at: 0 } };
+let prices = {}; // id carta → { t, a, th, ah, at }
+
+function idbOpen() {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore('kv'); req.result.createObjectStore('cache'); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch (e) { resolve(null); }
+  });
+}
+function idbGet(store, key) {
+  return new Promise((resolve) => {
+    if (!idb) return resolve(undefined);
+    try { const r = idb.transaction(store).objectStore(store).get(key); r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(undefined); } catch (e) { resolve(undefined); }
+  });
+}
+function idbPut(store, key, value) {
+  return new Promise((resolve) => {
+    if (!idb) return resolve(false);
+    try {
+      const tx = idb.transaction(store, 'readwrite');
+      tx.objectStore(store).put(value, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch (e) { resolve(false); }
+  });
+}
+function setPersistWarning(bad) { persistOk = !bad; $('save-warning').hidden = !bad; }
+function persistState() {
+  if (persistBusy) { persistAgain = true; return persistBusy; }
+  persistBusy = (async () => {
+    let ok;
+    do {
+      persistAgain = false;
+      const json = JSON.stringify(state);
+      if (idb) ok = await idbPut('kv', 'state', json);
+      else { try { localStorage.setItem(STORAGE_KEY, json); ok = true; } catch (e) { ok = false; } }
+    } while (persistAgain && ok);
+    persistBusy = null;
+    if (!ok) { setPersistWarning(true); toast('Non riesco a salvare sul telefono. Scarica un backup da Altro.'); }
+    else if (!persistOk) { setPersistWarning(false); toast('Salvataggio tornato a posto.'); }
+    return ok;
+  })();
+  return persistBusy;
+}
+async function loadStateAsync() {
+  idb = await idbOpen();
+  let raw = idb ? await idbGet('kv', 'state') : null;
+  if (!raw) { try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) { raw = null; } }
+  try {
+    if (raw) {
+      const data = JSON.parse(raw);
+      state.items = Array.isArray(data.items) ? data.items : [];
+      state.places = Array.isArray(data.places) ? data.places : [];
+      if (data.binders && Array.isArray(data.binders.list)) state.binders = data.binders;
+    }
+  } catch (e) { console.warn('[PokeME] lettura dei dati', e); }
+  const p = idb ? await idbGet('kv', 'prices') : null;
+  if (p && typeof p === 'object') prices = p;
+  stateReadyResolve();
+}
+/* Salva e, poco dopo, sincronizza con la collezione online. */
+function saveState() {
+  persistState();
+  if (typeof scheduleSync === 'function') scheduleSync();
+  return persistOk;
+}
+const savePrices = debounce(() => { idbPut('kv', 'prices', prices); }, 800);
+
+/* ================= CATALOGO (TCGdex) =================
+   Gruppo «x» = italiano e inglese (stesse espansioni, stessi codici); gruppo «ja» = giapponese.
+   Tutto quello che si scarica resta nel telefono: la seconda volta è istantaneo e funziona anche senza rete. */
+const mem = new Map();
+async function cached(key, ttl, fetcher) {
+  const m = mem.get(key);
+  if (m && Date.now() - m.at < ttl) return m.data;
+  const c = await idbGet('cache', key);
+  if (c && (Date.now() - c.at < ttl || !navigator.onLine)) { mem.set(key, c); return c.data; }
+  try {
+    const data = await fetcher();
+    const rec = { at: Date.now(), data };
+    mem.set(key, rec);
+    idbPut('cache', key, rec);
+    return data;
+  } catch (e) {
+    if (c) { mem.set(key, c); return c.data; }
+    throw e;
+  }
+}
+async function api(path) {
+  const r = await fetch(API + path);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('TCGdex ' + r.status);
+  return r.json();
+}
+const groupOf = (lang) => (lang === 'ja' ? 'ja' : 'x');
+const catLang = (group) => (group === 'ja' ? 'ja' : 'it');
+const asset = (u) => (u ? u + '.webp' : '');
+
+const idx = { x: null, ja: null };
+const idxLoading = {};
+/* Elenco delle espansioni, ordinate per serie come escono. Esclude Pokémon TCG Pocket (solo digitale). */
+function loadIndex(group) {
+  if (idx[group]) return Promise.resolve(idx[group]);
+  if (idxLoading[group]) return idxLoading[group];
+  idxLoading[group] = cached('idx:' + group, 7 * DAY, async () => {
+    const base = group === 'ja' ? 'ja' : 'en';
+    const series = (await api(base + '/series')).filter((s) => s.id !== 'tcgp');
+    let itSeries = new Map(), itSets = new Map();
+    if (group === 'x') {
+      const [a, b] = await Promise.all([api('it/series'), api('it/sets')]);
+      itSeries = new Map((a || []).map((s) => [s.id, s.name]));
+      itSets = new Map((b || []).map((s) => [s.id, s]));
+    }
+    const details = {};
+    await pool(series, 6, async (s) => { details[s.id] = await api(base + '/series/' + encodeURIComponent(s.id)); });
+    const sets = [];
+    for (const s of series) {
+      const d = details[s.id];
+      for (const st of (d && d.sets) || []) {
+        const it = itSets.get(st.id);
+        sets.push({
+          id: st.id,
+          name: (it && it.name ? it.name.trim() : '') || st.name,
+          nameEn: group === 'x' ? st.name : '',
+          serie: s.id,
+          serieName: itSeries.get(s.id) || s.name,
+          official: (st.cardCount && st.cardCount.official) || 0,
+          total: (st.cardCount && st.cardCount.total) || 0,
+          symbol: st.symbol || '',
+          logo: (it && it.logo) || st.logo || '',
+        });
+      }
+    }
+    return sets.map((s, i) => ({ ...s, order: i }));
+  }).then((sets) => {
+    idx[group] = { sets, byId: new Map(sets.map((s) => [s.id, s])) };
+    delete idxLoading[group];
+    return idx[group];
+  }, (e) => { delete idxLoading[group]; throw e; });
+  return idxLoading[group];
+}
+function setInfo(id) { return (idx.x && idx.x.byId.get(id)) || (idx.ja && idx.ja.byId.get(id)) || null; }
+function setNameOf(it) { const s = setInfo(it.setId); return (s && s.name) || it.setName || it.setId || ''; }
+function setIdOfCard(cardId, group) {
+  const ix = idx[group];
+  let i = cardId.lastIndexOf('-');
+  while (i > 0) {
+    const p = cardId.slice(0, i);
+    if (!ix || ix.byId.has(p)) return p;
+    i = cardId.lastIndexOf('-', i - 1);
+  }
+  return '';
+}
+
+function slimSet(d) {
+  return {
+    id: d.id, name: d.name, serie: (d.serie && d.serie.id) || '',
+    official: (d.cardCount && d.cardCount.official) || 0, total: (d.cardCount && d.cardCount.total) || 0,
+    cards: (d.cards || []).map((c) => ({ id: c.id, n: c.localId, name: c.name, img: c.image || '' })),
+  };
+}
+function setDetail(lang, id) {
+  return cached(`set:${lang}:${id}`, 14 * DAY, async () => { const d = await api(`${lang}/sets/${encodeURIComponent(id)}`); return d ? slimSet(d) : null; });
+}
+/* Carte di un'espansione. In italiano si completa con l'inglese: immagini mancanti e carte non ancora tradotte. */
+async function setCards(lang, id) {
+  if (lang !== 'it') return setDetail(lang, id);
+  const [it, en] = await Promise.all([setDetail('it', id).catch(() => null), setDetail('en', id).catch(() => null)]);
+  if (!it) return en;
+  if (!en) return it;
+  const enMap = new Map(en.cards.map((c) => [c.id, c]));
+  const cards = it.cards.map((c) => (c.img ? c : { ...c, img: (enMap.get(c.id) || {}).img || '' }));
+  const have = new Set(cards.map((c) => c.id));
+  for (const c of en.cards) if (!have.has(c.id)) cards.push(c);
+  cards.sort((a, b) => numSort(a.n, b.n));
+  return { ...it, official: it.official || en.official, total: Math.max(it.total, en.total), cards };
+}
+function slimCard(d) {
+  return {
+    id: d.id, name: d.name, n: d.localId, rarity: d.rarity || '', category: d.category || '',
+    img: d.image || '', setId: (d.set && d.set.id) || '', variants: d.variants || null,
+    dex: Array.isArray(d.dexId) ? d.dexId : [],
+  };
+}
+function cardDetail(lang, id) {
+  const l = lang === 'ja' ? 'ja' : 'it';
+  return cached(`card2:${l}:${id}`, 30 * DAY, async () => {
+    let d = await api(`${l}/cards/${encodeURIComponent(id)}`);
+    if (!d && l === 'it') d = await api(`en/cards/${encodeURIComponent(id)}`);
+    if (d && d.pricing) storePrice(id, d.pricing);
+    return d ? slimCard(d) : null;
+  });
+}
+async function searchCards(lang, q) {
+  const group = groupOf(lang);
+  await loadIndex(group);
+  let d = await api(`${lang}/cards?name=${encodeURIComponent(q)}`);
+  if ((!d || !d.length) && lang === 'it') d = await api(`en/cards?name=${encodeURIComponent(q)}`);
+  return (d || [])
+    .map((c) => ({ id: c.id, n: c.localId, name: c.name, img: c.image || '', setId: setIdOfCard(c.id, group) }))
+    .filter((c) => c.setId && idx[group].byId.has(c.setId))
+    .sort((a, b) => idx[group].byId.get(b.setId).order - idx[group].byId.get(a.setId).order)
+    .slice(0, 90);
+}
+
+/* Immagini: se manca quella nella lingua scelta si prova l'inglese, poi un riquadro col nome. */
+function imgSrc(base, q) { return base ? `${base}/${q || 'low'}.webp` : ''; }
+function imgTag(base, cls, q, alt) {
+  return base
+    ? `<img class="${cls}" src="${esc(imgSrc(base, q))}" loading="lazy" decoding="async" alt="${esc(alt || '')}" data-fb="1">`
+    : `<div class="${cls} noimg">${esc(alt || 'Senza immagine')}</div>`;
+}
+document.addEventListener('error', (e) => {
+  const t = e.target;
+  if (!t || t.tagName !== 'IMG' || !t.dataset.fb) return;
+  if (t.dataset.fb === '1' && /assets\.tcgdex\.net\/(it|ja)\//.test(t.src)) {
+    t.dataset.fb = '2';
+    t.src = t.src.replace(/assets\.tcgdex\.net\/(it|ja)\//, 'assets.tcgdex.net/en/');
+    return;
+  }
+  const div = document.createElement('div');
+  div.className = t.className + ' noimg';
+  div.textContent = t.classList.contains('sym') || t.classList.contains('sym-mini') || !t.closest('.tile,.big-card,.preview') ? '' : t.alt || 'Senza immagine';
+  t.replaceWith(div);
+}, true);
+
+/* ================= PREZZI (Cardmarket, tramite TCGdex) =================
+   «Reverse» usa il prezzo della versione reverse holo; tutte le altre il prezzo della carta.
+   Il prezzo è uguale per tutte le lingue e condizioni: è un valore indicativo. */
+function storePrice(id, pricing) {
+  const cm = pricing && pricing.cardmarket;
+  prices[id] = cm ? { t: cm.trend || 0, a: cm.avg || 0, th: cm['trend-holo'] || 0, ah: cm['avg-holo'] || 0, at: Date.now() } : { at: Date.now() };
+  savePrices();
+}
+function unitValue(it) {
+  const p = prices[it.card];
+  if (!p) return null;
+  const v = it.variant === 'reverse' ? (p.th || p.ah) : (p.t || p.a);
+  return v || null;
+}
+function itemValue(it) { const u = unitValue(it); return u == null ? null : u * (it.qty || 1); }
+let pricesBusy = false;
+async function refreshPrices(force) {
+  if (pricesBusy || !navigator.onLine) return;
+  const keys = [...new Set(state.items.map((i) => (i.lang === 'ja' ? 'ja|' : 'en|') + i.card))];
+  const todo = keys.filter((k) => { const p = prices[k.slice(3)]; return force || !p || Date.now() - p.at > DAY; });
+  if (!todo.length) return;
+  pricesBusy = true;
+  let done = 0;
+  if (force) toast('Aggiorno i prezzi di ' + numFmt.format(todo.length) + ' carte…');
+  await pool(todo, 4, async (k) => {
+    const [l, id] = [k.slice(0, 2), k.slice(3)];
+    try { const d = await api(`${l}/cards/${encodeURIComponent(id)}`); storePrice(id, d && d.pricing); } catch (e) { /* si riprova la prossima volta */ }
+    if (++done % 40 === 0) renderTotals();
+  });
+  pricesBusy = false;
+  setPref('pricesAt', Date.now());
+  renderCurrent();
+  if (force) toast('Prezzi aggiornati.');
+}
+function priceSoon(it) {
+  if (prices[it.card] || !navigator.onLine) return;
+  const l = it.lang === 'ja' ? 'ja' : 'en';
+  api(`${l}/cards/${encodeURIComponent(it.card)}`).then((d) => { storePrice(it.card, d && d.pricing); renderTotals(); }).catch(() => {});
+}
+
+/* ================= COLLEZIONE: OPERAZIONI ================= */
+const itemKey = (i) => [i.card, i.lang, i.variant, i.cond, i.place || '', i.list || ''].join('|');
+const owned = () => state.items.filter((i) => !i.list);
+function ownedOf(cardId) { return state.items.filter((i) => !i.list && i.card === cardId); }
+function haveText(cardId) {
+  const o = ownedOf(cardId);
+  if (!o.length) return '';
+  const n = o.reduce((s, i) => s + (i.qty || 1), 0);
+  const where = [...new Set(o.map((i) => i.place).filter(Boolean))];
+  return `Ce l'avete già: ${n} ${n === 1 ? 'copia' : 'copie'}${where.length ? ' · ' + where.join(', ') : ''}`;
+}
+/* Aggiunge una carta. Se esiste già una scheda uguale (stessa lingua, variante, condizione, posizione) sale la quantità. */
+function addCard(card, o) {
+  const base = { card: card.id, lang: o.lang, variant: o.variant || 'normal', cond: o.cond || 'NM', place: o.place || '', list: o.list || '' };
+  const key = itemKey(base);
+  const ex = state.items.find((i) => itemKey(i) === key);
+  if (ex) {
+    if (!base.list) { ex.qty = (ex.qty || 1) + 1; ex.updatedAt = Date.now(); saveState(); }
+    return { item: ex, merged: true };
+  }
+  const now = Date.now();
+  const it = {
+    id: uid(), ...base, qty: 1, trade: false, paid: null, notes: '',
+    name: card.name, setId: card.setId, setName: (setInfo(card.setId) || {}).name || '', n: card.n, img: card.img || '',
+    rarity: card.rarity || '', category: card.category || '', addedAt: now, updatedAt: now,
+  };
+  if (Array.isArray(card.dex)) it.dex = dexNumber(card.dex);
+  state.items.unshift(it);
+  saveState();
+  enrich(it);
+  priceSoon(it);
+  return { item: it, merged: false };
+}
+/* Numero di Pokédex di una carta: solo se raffigura un solo Pokémon (le carte con due Pokémon non contano). */
+function dexNumber(list) { return Array.isArray(list) && list.length === 1 ? Number(list[0]) || 0 : 0; }
+/* Completa rarità, tipo, immagine e numero di Pokédex quando arrivano i dettagli della carta. */
+const needsEnrich = (it) => !it.rarity || !it.category || !it.img || it.dex === undefined;
+async function enrich(it) {
+  if (!needsEnrich(it)) return;
+  try {
+    const d = await cardDetail(it.lang, it.card);
+    if (!d) return;
+    let ch = false;
+    for (const [k, v] of [['rarity', d.rarity], ['category', d.category], ['img', d.img]]) if (!it[k] && v) { it[k] = v; ch = true; }
+    if (it.dex === undefined && Array.isArray(d.dex)) { it.dex = dexNumber(d.dex); ch = true; }
+    if (ch) saveState();
+  } catch (e) { /* riprova più avanti */ }
+}
+/* Ogni scheda si prova a completare una volta sola per apertura dell'app: alcune carte non hanno immagine o tipo nel catalogo. */
+let enrichBusy = false;
+const enrichTried = new Set();
+async function enrichMissing() {
+  if (enrichBusy || !navigator.onLine) return;
+  const todo = state.items.filter((i) => needsEnrich(i) && !enrichTried.has(i.id));
+  if (!todo.length) return;
+  for (const it of todo) enrichTried.add(it.id);
+  enrichBusy = true;
+  let done = 0;
+  try {
+    await pool(todo, 4, async (it) => { await enrich(it); if (++done % 50 === 0 && screen === 'dex') setTimeout(renderDex, 0); });
+  } finally { enrichBusy = false; }
+  setTimeout(renderCurrent, 0);
+}
+/* Due schede diventate uguali dopo una modifica si uniscono in una sola. */
+function mergeDupes() {
+  const seen = new Map();
+  let changed = false;
+  for (const it of [...state.items]) {
+    if (it.list) continue;
+    const k = itemKey(it);
+    const first = seen.get(k);
+    if (!first) { seen.set(k, it); continue; }
+    first.qty = (first.qty || 1) + (it.qty || 1);
+    if (first.paid == null && it.paid != null) first.paid = it.paid;
+    if (it.notes && !first.notes.includes(it.notes)) first.notes = (first.notes ? first.notes + '\n' : '') + it.notes;
+    first.trade = first.trade || it.trade;
+    if (it.rep && (!first.rep || (it.repAt || 0) > (first.repAt || 0))) { first.rep = true; first.repAt = it.repAt; }
+    if (first.dex === undefined && it.dex !== undefined) first.dex = it.dex;
+    first.updatedAt = Date.now();
+    state.items.splice(state.items.indexOf(it), 1);
+    changed = true;
+  }
+  if (changed) saveState();
+  return changed;
+}
+
+/* ================= FINESTRE SOPRA (con il tasto Indietro del telefono) ================= */
+const layers = [];
+const popWaiters = [];
+function openLayer(html, opts) {
+  opts = opts || {};
+  const el = document.createElement('div');
+  el.className = 'layer';
+  el.innerHTML = `<div class="sheet${opts.full ? ' full' : ''}">${html}</div>`;
+  el.addEventListener('click', (e) => { if (e.target === el || e.target.closest('[data-close]')) closeLayer(); });
+  document.body.appendChild(el);
+  const layer = { el, sheet: el.firstChild, onClose: opts.onClose, refresh: null };
+  layers.push(layer);
+  history.pushState({ pokeLayer: layers.length }, '');
+  document.body.style.overflow = 'hidden';
+  return layer;
+}
+function closeLayer() {
+  return new Promise((res) => { if (!layers.length) return res(); popWaiters.push(res); history.back(); });
+}
+window.addEventListener('popstate', () => {
+  const l = layers.pop();
+  if (l) {
+    l.el.remove();
+    if (l.onClose) l.onClose();
+    const top = layers[layers.length - 1];
+    if (top && top.refresh) top.refresh();
+    if (!layers.length) document.body.style.overflow = '';
+  }
+  const w = popWaiters.shift();
+  if (w) w();
+});
+const sheetHead = (title) => `<div class="sheet-head"><h2>${esc(title)}</h2><button class="x-btn" data-close aria-label="Chiudi">×</button></div>`;
+
+/* ================= POSIZIONI ================= */
+function placeOptions(value) {
+  const list = [...state.places];
+  if (value && !list.includes(value)) list.push(value);
+  return `<option value="">Senza posizione</option>${list.map((p) => `<option value="${esc(p)}"${p === value ? ' selected' : ''}>${esc(p)}</option>`).join('')}<option value="__new">+ Nuova posizione…</option>`;
+}
+/* Chiede il nome di una posizione nuova (Raccoglitore, Scatola, Mazzo) e la restituisce. */
+function askNewPlace() {
+  return new Promise((resolve) => {
+    let kind = PLACE_KINDS[0];
+    const suggest = (k) => { let n = 1; while (state.places.includes(`${k} ${n}`)) n++; return `${k} ${n}`; };
+    let result = null;
+    const L = openLayer(`${sheetHead('Nuova posizione')}
+      <div class="chips" id="np-kinds">${PLACE_KINDS.map((k, i) => `<button class="chip${i ? '' : ' on'}" data-k="${k}">${k}</button>`).join('')}</div>
+      <div class="field"><label for="np-name">Nome</label><input id="np-name" type="text" value="${esc(suggest(kind))}" autocomplete="off"></div>
+      <p class="hint">Per esempio «Raccoglitore blu», «Scatola scarpe», «Mazzo di Tommaso».</p>
+      <div class="sheet-actions"><button class="btn primary" id="np-ok">Salva</button></div>`, { onClose: () => resolve(result) });
+    const name = L.sheet.querySelector('#np-name');
+    L.sheet.querySelector('#np-kinds').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-k]');
+      if (!b) return;
+      const wasSuggested = PLACE_KINDS.some((k) => name.value === suggest(k)) || !name.value.trim();
+      kind = b.dataset.k;
+      L.sheet.querySelectorAll('#np-kinds .chip').forEach((c) => c.classList.toggle('on', c === b));
+      if (wasSuggested) name.value = suggest(kind);
+    });
+    const ok = () => {
+      const v = name.value.trim().replace(/\s+/g, ' ');
+      if (!v) return toast('Scrivi un nome.');
+      if (!state.places.includes(v)) { state.places.push(v); saveState(); }
+      result = v;
+      closeLayer();
+    };
+    L.sheet.querySelector('#np-ok').onclick = ok;
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
+    setTimeout(() => { name.focus(); name.select(); }, 50);
+  });
+}
+/* Un menu Posizione: se si sceglie «Nuova posizione» chiede il nome e poi la seleziona. */
+function bindPlaceSelect(sel, onPick) {
+  let prev = sel.value;
+  sel.addEventListener('change', async () => {
+    if (sel.value !== '__new') { prev = sel.value; onPick(sel.value); return; }
+    const v = await askNewPlace();
+    sel.innerHTML = placeOptions(v || prev);
+    sel.value = v || prev;
+    prev = sel.value;
+    if (v) onPick(v);
+  });
+}
+
+/* ================= NAVIGAZIONE ================= */
+let screen = 'collection';
+function showScreen(name) {
+  screen = name;
+  document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== 'screen-' + name; });
+  const navName = name === 'wish' ? 'collection' : name;
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.s === navName));
+  window.scrollTo(0, 0);
+  renderCurrent();
+  if (name === 'add') setTimeout(() => (add.set ? $('add-num') : $('add-q')).focus(), 60);
+}
+function renderCurrent() {
+  renderTotals();
+  document.querySelectorAll('.col-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === (screen === 'wish' ? wishTab : 'collection')));
+  if (screen === 'collection') renderCollection();
+  else if (screen === 'sets') renderSets();
+  else if (screen === 'add') renderAdd();
+  else if (screen === 'wish') renderWish();
+  else if (screen === 'dex') renderDex();
+  else if (screen === 'more') renderMore();
+}
+function renderAll() { renderCurrent(); }
+
+/* ================= TESTATA E TOTALI ================= */
+function renderTotals() {
+  const own = owned();
+  const cards = own.reduce((s, i) => s + (i.qty || 1), 0);
+  let value = 0, priced = 0;
+  for (const it of own) { const v = itemValue(it); if (v != null) { value += v; priced++; } }
+  const sets = new Set(own.map((i) => i.setId)).size;
+  $('top-sub').textContent = cards ? `${numFmt.format(cards)} carte · ${money(value)}` : 'Collezione di casa';
+  if (screen === 'collection') {
+    $('totals').innerHTML = own.length ? `
+      <div class="tot main"><b>${money(value)}</b><span>${priced < own.length ? `valore (${numFmt.format(priced)} su ${numFmt.format(own.length)} schede)` : 'valore Cardmarket'}</span></div>
+      <div class="tot"><b>${numFmt.format(cards)}</b><span>carte</span></div>
+      <div class="tot"><b>${numFmt.format(sets)}</b><span>espansioni</span></div>` : '';
+  }
+}
+
+/* ================= COLLEZIONE ================= */
+let colF = { lang: '', set: '', category: '', rarity: '', place: '', dupes: false, trade: false, sort: pref('sort', 'recent') };
+let colLimit = 120;
+function colMatches(it, words, num) {
+  if (num && normNum(it.n) === num) return true;
+  const hay = `${it.name} ${setNameOf(it)} ${it.setId} ${it.n} ${rarLabel(it.rarity)} ${catLabel(it.category)} ${it.place} ${LANGS[it.lang]} ${it.notes}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+function colList() {
+  const q = $('col-q').value.trim().toLowerCase();
+  const words = q.split(/\s+/).filter(Boolean);
+  const num = /^[a-z]*\d+[a-z]?(\/\d+)?$/i.test(q) ? normNum(q) : '';
+  let list = owned().filter((it) => {
+    if (colF.lang && it.lang !== colF.lang) return false;
+    if (colF.set && it.setId !== colF.set) return false;
+    if (colF.category && catLabel(it.category) !== colF.category) return false;
+    if (colF.rarity && rarLabel(it.rarity) !== colF.rarity) return false;
+    if (colF.place && (it.place || '-') !== colF.place) return false;
+    if (colF.dupes && (it.qty || 1) < 2) return false;
+    if (colF.trade && !it.trade) return false;
+    return !words.length || colMatches(it, words, num);
+  });
+  const ord = (it) => { const s = setInfo(it.setId); return s ? s.order : -1; };
+  if (colF.sort === 'value') list.sort((a, b) => (itemValue(b) || 0) - (itemValue(a) || 0));
+  else if (colF.sort === 'set') list.sort((a, b) => ord(b) - ord(a) || numSort(a.n, b.n));
+  else if (colF.sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'it') || numSort(a.n, b.n));
+  else list.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  return list;
+}
+function tileHtml(it, extra) {
+  const v = itemValue(it);
+  const flags = [it.lang !== 'it' ? LANG_SHORT[it.lang] : '', it.variant === 'firstEdition' ? '1ª ed.' : it.variant !== 'normal' ? VARIANTS[it.variant] || '' : ''].filter(Boolean).join(' · ');
+  return `<button class="tile" data-item="${esc(it.id)}">
+    ${imgTag(it.img, 'img', 'low', it.name)}
+    ${(it.qty || 1) > 1 && !it.list ? `<span class="qty">×${it.qty}</span>` : ''}
+    ${flags ? `<span class="flag">${esc(flags)}</span>` : ''}
+    <div class="cap"><b>${esc(it.name)}</b><span>${esc(setNameOf(it))} · ${esc(it.n)}</span>${extra || `<span>${v != null ? money(v) : '&nbsp;'}</span>`}</div>
+  </button>`;
+}
+let colObserver = null;
+function renderCollection() {
+  const list = colList();
+  const total = owned().length;
+  const shown = list.slice(0, colLimit);
+  $('col-grid').innerHTML = shown.map((it) => tileHtml(it)).join('');
+  const empty = $('col-empty');
+  const q = $('col-q').value.trim();
+  if (!total) {
+    empty.hidden = false;
+    empty.innerHTML = '<b>La collezione è vuota</b>Tocca «Aggiungi» in basso per inserire le prime carte.';
+  } else if (!list.length) {
+    empty.hidden = false;
+    empty.innerHTML = q
+      ? `<b>Non ce l'avete</b>Nessuna carta della collezione corrisponde a «${esc(q)}».<br><br><button class="btn primary" id="col-to-add">Cercala nel catalogo</button>`
+      : '<b>Nessuna carta con questi filtri</b>';
+    const b = $('col-to-add');
+    if (b) b.onclick = () => { $('add-q').value = q; add.set = null; showScreen('add'); runAddSearch(); };
+  } else empty.hidden = true;
+  // Filtri attivi, togliibili con un tocco
+  const act = [];
+  if (colF.lang) act.push(['lang', LANGS[colF.lang]]);
+  if (colF.set) act.push(['set', (setInfo(colF.set) || {}).name || colF.set]);
+  if (colF.category) act.push(['category', colF.category]);
+  if (colF.rarity) act.push(['rarity', colF.rarity]);
+  if (colF.place) act.push(['place', colF.place === '-' ? 'Senza posizione' : colF.place]);
+  if (colF.dupes) act.push(['dupes', 'Doppioni']);
+  if (colF.trade) act.push(['trade', 'Da scambiare']);
+  $('col-active').innerHTML = act.map(([k, l]) => `<button class="chip" data-rm="${k}">${esc(l)} ×</button>`).join('');
+  $('col-filters-n').hidden = !act.length;
+  $('col-filters-n').textContent = act.length;
+  // Altre carte quando si arriva in fondo
+  const more = $('col-more');
+  more.innerHTML = list.length > shown.length ? `<p class="loading center">Altre ${numFmt.format(list.length - shown.length)} carte…</p>` : '';
+  if (colObserver) colObserver.disconnect();
+  if (list.length > shown.length && 'IntersectionObserver' in window) {
+    colObserver = new IntersectionObserver((en) => { if (en.some((e) => e.isIntersecting)) { colLimit += 120; renderCollection(); } }, { rootMargin: '600px' });
+    colObserver.observe(more);
+  }
+}
+function openFilters() {
+  const own = owned();
+  const uniq = (f) => [...new Set(own.map(f).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  const sets = [...new Set(own.map((i) => i.setId))].map((id) => setInfo(id) || { id, name: id, order: -1 }).sort((a, b) => b.order - a.order);
+  const chipRow = (key, values, labels) => `<div class="chips">${values.map((v, i) => `<button class="chip${colF[key] === v ? ' on' : ''}" data-f="${key}" data-v="${esc(v)}">${esc(labels ? labels[i] : v)}</button>`).join('')}</div>`;
+  const places = uniq((i) => i.place);
+  const L = openLayer('', { onClose: () => { colLimit = 120; renderCollection(); } });
+  const draw = () => {
+    L.sheet.innerHTML = `${sheetHead('Filtri e ordine')}
+      <div class="field"><label>Ordina per</label>${chipRow('sort', ['recent', 'value', 'set', 'name'], ['Ultime aggiunte', 'Valore', 'Espansione', 'Nome'])}</div>
+      <div class="field"><label>Lingua</label>${chipRow('lang', ['it', 'en', 'ja'], ['Italiano', 'Inglese', 'Giapponese'])}</div>
+      <div class="field"><label for="f-set">Espansione</label><select id="f-set"><option value="">Tutte</option>${sets.map((s) => `<option value="${esc(s.id)}"${colF.set === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
+      ${uniq((i) => catLabel(i.category)).length ? `<div class="field"><label>Tipo</label>${chipRow('category', uniq((i) => catLabel(i.category)))}</div>` : ''}
+      ${uniq((i) => rarLabel(i.rarity)).length ? `<div class="field"><label>Rarità</label>${chipRow('rarity', uniq((i) => rarLabel(i.rarity)))}</div>` : ''}
+      <div class="field"><label>Posizione</label>${chipRow('place', [...places, '-'], [...places, 'Senza posizione'])}</div>
+      <div class="toggle-row"><span>Solo doppioni (2 copie o più)</span><label class="switch"><input type="checkbox" id="f-dupes"${colF.dupes ? ' checked' : ''}><i></i></label></div>
+      <div class="toggle-row"><span>Solo da scambiare</span><label class="switch"><input type="checkbox" id="f-trade"${colF.trade ? ' checked' : ''}><i></i></label></div>
+      <div class="sheet-actions"><button class="btn ghost" id="f-reset">Azzera i filtri</button><button class="btn primary" data-close>Mostra</button></div>`;
+  };
+  draw();
+  L.sheet.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-f]');
+    if (b) {
+      const k = b.dataset.f, v = b.dataset.v;
+      colF[k] = k === 'sort' ? v : (colF[k] === v ? '' : v);
+      if (k === 'sort') setPref('sort', v);
+      draw();
+    } else if (e.target.id === 'f-reset') {
+      colF = { lang: '', set: '', category: '', rarity: '', place: '', dupes: false, trade: false, sort: colF.sort };
+      draw();
+    }
+  });
+  L.sheet.addEventListener('change', (e) => {
+    if (e.target.id === 'f-set') colF.set = e.target.value;
+    if (e.target.id === 'f-dupes') colF.dupes = e.target.checked;
+    if (e.target.id === 'f-trade') colF.trade = e.target.checked;
+  });
+}
+
+/* ================= SCHEDA DI UNA CARTA ================= */
+function openItem(id) {
+  const it = state.items.find((x) => x.id === id);
+  if (!it) return;
+  let detail = null;
+  const L = openLayer('', { onClose: () => { mergeDupes(); renderCurrent(); } });
+  const touch = () => { it.updatedAt = Date.now(); saveState(); };
+  const draw = () => {
+    if (!state.items.includes(it)) return;
+    const unit = unitValue(it);
+    const s = setInfo(it.setId);
+    const avail = detail && detail.variants;
+    const vKeys = Object.keys(VARIANTS).filter((k) => !avail || avail[k] || it.variant === k);
+    const isJa = it.lang === 'ja';
+    L.sheet.innerHTML = `${sheetHead(it.name)}
+      <div class="big-card">
+        ${imgTag(it.img, 'cimg', 'high', it.name)}
+        <div class="t">
+          <b>${esc(it.name)}</b>
+          <div class="m">${esc(setNameOf(it))} · ${esc(it.n)}${s && s.official ? '/' + s.official : ''}</div>
+          ${it.rarity ? `<div class="m">${esc(rarLabel(it.rarity))}</div>` : ''}
+          <div class="m">${esc(LANGS[it.lang])}</div>
+          <div class="m" style="margin-top:8px">Valore Cardmarket<br><span class="price">${money(unit)}</span>${unit != null && (it.qty || 1) > 1 && !it.list ? ` a copia · ${money(unit * it.qty)} in tutto` : ''}</div>
+          ${it.list ? `<div class="m" style="margin-top:8px">${esc(haveText(it.card) || "Non ce l'avete ancora")}</div>` : ''}
+        </div>
+      </div>
+      ${isJa ? '' : `<div class="field"><label>Lingua</label><div class="chips">${['it', 'en'].map((l) => `<button class="chip${it.lang === l ? ' on' : ''}" data-lang="${l}">${LANGS[l]}</button>`).join('')}</div></div>`}
+      <div class="field"><label>Variante</label><div class="chips">${vKeys.map((k) => `<button class="chip${it.variant === k ? ' on' : ''}" data-var="${k}">${VARIANTS[k]}</button>`).join('')}</div></div>
+      <div class="field"><label>Condizione</label><div class="chips">${CONDS.map(([c, t]) => `<button class="chip${it.cond === c ? ' on' : ''}" data-cond="${c}" title="${t}">${c}</button>`).join('')}</div></div>
+      <div class="field"><label for="i-place">Posizione</label><select id="i-place">${placeOptions(it.place)}</select></div>
+      ${it.list ? '' : `<div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-qty="-1" aria-label="Una in meno">−</button><b>${it.qty || 1}</b><button class="mini-btn" data-qty="1" aria-label="Una in più">+</button></div></div>`}
+      <div class="field"><label for="i-paid">Prezzo pagato (a copia, €)</label><input id="i-paid" type="text" inputmode="decimal" placeholder="Facoltativo" value="${it.paid != null ? esc(String(it.paid).replace('.', ',')) : ''}"></div>
+      ${it.list ? '' : `<div class="toggle-row"><span>Da scambiare</span><label class="switch"><input type="checkbox" id="i-trade"${it.trade ? ' checked' : ''}><i></i></label></div>`}
+      <div class="field"><label for="i-notes">Note</label><textarea id="i-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>
+      <div class="sheet-actions">${it.list
+        ? '<button class="btn primary" data-act="got">L\'ho preso</button><button class="btn danger" data-act="del">Togli dai desideri</button>'
+        : '<button class="btn danger" data-act="del">Elimina</button><button class="btn primary" data-close>Fatto</button>'}</div>`;
+    bindPlaceSelect(L.sheet.querySelector('#i-place'), (v) => { it.place = v; touch(); draw(); });
+  };
+  L.refresh = draw;
+  draw();
+  cardDetail(it.lang, it.card).then((d) => { if (d) { detail = d; draw(); } }).catch(() => {});
+  L.sheet.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-lang],[data-var],[data-cond],[data-qty],[data-act]');
+    if (!b) return;
+    if (b.dataset.lang) { it.lang = b.dataset.lang; touch(); draw(); }
+    else if (b.dataset.var) { it.variant = b.dataset.var; touch(); draw(); }
+    else if (b.dataset.cond) { it.cond = b.dataset.cond; touch(); draw(); }
+    else if (b.dataset.qty) {
+      const q = (it.qty || 1) + Number(b.dataset.qty);
+      if (q < 1) { b.blur(); return removeItem(it, true); }
+      it.qty = q; touch(); draw();
+    } else if (b.dataset.act === 'del') removeItem(it, !it.list);
+    else if (b.dataset.act === 'got') {
+      it.list = ''; it.addedAt = Date.now(); touch();
+      await closeLayer();
+      toast(`${it.name} è nella collezione.`);
+    }
+  });
+  L.sheet.addEventListener('change', (e) => {
+    if (e.target.id === 'i-trade') { it.trade = e.target.checked; touch(); }
+    if (e.target.id === 'i-paid') {
+      const raw = e.target.value.trim().replace(/[€\s]/g, '').replace(',', '.');
+      const v = raw === '' ? null : Number(raw);
+      if (raw !== '' && (isNaN(v) || v < 0)) { toast('Scrivi un prezzo, per esempio 2,50.'); return; }
+      it.paid = v; touch();
+    }
+  });
+  L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'i-notes') { it.notes = e.target.value; touch(); } }, 400));
+}
+async function removeItem(it, ask) {
+  if (ask && !window.confirm(`Eliminare ${it.name} (${setNameOf(it)} ${it.n}) dalla collezione?`)) return;
+  const pos = state.items.indexOf(it);
+  if (pos < 0) return;
+  state.items.splice(pos, 1);
+  saveState();
+  await closeLayer();
+  toast(it.list ? 'Tolta dai desideri.' : 'Carta eliminata.', { label: 'Annulla', run: () => { state.items.splice(Math.min(pos, state.items.length), 0, it); saveState(); renderCurrent(); } });
+}
+
+/* ================= ESPANSIONI E COMPLETAMENTO ================= */
+let setsGroup = 'x';
+function ownedInGroup(group) { return owned().filter((i) => groupOf(i.lang) === group); }
+function progressOf(group, setId, official) {
+  const nums = new Set(ownedInGroup(group).filter((i) => i.setId === setId).map((i) => normNum(i.n)));
+  let base = 0, extra = 0;
+  for (const n of nums) { if (isBase(n, official)) base++; else extra++; }
+  return { base, extra };
+}
+async function renderSets() {
+  const box = $('sets-list');
+  document.querySelectorAll('#sets-group button').forEach((b) => b.classList.toggle('on', b.dataset.g === setsGroup));
+  const group = setsGroup;
+  const ids = [...new Set(ownedInGroup(group).map((i) => i.setId))];
+  let ix = idx[group];
+  if (!ix) {
+    box.innerHTML = '<p class="loading">Carico l\'elenco delle espansioni…</p>';
+    try { ix = await loadIndex(group); } catch (e) { box.innerHTML = '<p class="empty">Serve la connessione, la prima volta, per scaricare l\'elenco delle espansioni.</p>'; return; }
+    if (screen !== 'sets' || group !== setsGroup) return;
+  }
+  const rows = ids.map((id) => ix.byId.get(id) || { id, name: id, official: 0, total: 0, order: -1, symbol: '' }).sort((a, b) => b.order - a.order);
+  box.innerHTML = (rows.length ? rows.map((s) => {
+    const p = progressOf(group, s.id, s.official);
+    const pct = s.official ? Math.min(100, Math.round((p.base / s.official) * 100)) : 0;
+    return `<button class="lrow" data-set="${esc(s.id)}">
+      ${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : '<span class="sym-ph"></span>'}
+      <span class="t"><b>${esc(s.name)}</b><span>${p.base} su ${s.official || '?'}${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</span><div class="bar"><i style="width:${pct}%"></i></div></span>
+      <span class="r">${pct}%</span></button>`;
+  }).join('') : `<p class="empty"><b>Nessuna espansione ancora</b>Le espansioni compaiono qui quando aggiungete le carte.</p>`)
+    + '<button class="btn ghost wide" id="sets-all">Sfoglia tutte le espansioni</button>';
+}
+/* Elenco di tutte le espansioni, divise per serie, dalla più recente. Serve per sfogliare e per scegliere. */
+function allSetsHtml(group, filter) {
+  const ix = idx[group];
+  if (!ix) return '';
+  const f = (filter || '').trim().toLowerCase();
+  const list = [...ix.sets].reverse().filter((s) => !f || `${s.name} ${s.nameEn} ${s.id}`.toLowerCase().includes(f));
+  let html = '', last = '';
+  for (const s of list) {
+    if (!f && s.serieName !== last) { html += `<div class="group-h">${esc(s.serieName)}</div>`; last = s.serieName; }
+    html += `<button class="lrow" data-set="${esc(s.id)}">
+      ${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : '<span class="sym-ph"></span>'}
+      <span class="t"><b>${esc(s.name)}</b><span>${s.nameEn && s.nameEn !== s.name ? esc(s.nameEn) + ' · ' : ''}${s.official} carte${s.total > s.official ? ` (+${s.total - s.official})` : ''}</span></span></button>`;
+  }
+  return html;
+}
+async function openAllSets(group, onPick) {
+  const L = openLayer(`${sheetHead('Tutte le espansioni')}<div class="searchbar"><input id="as-q" type="search" placeholder="Cerca un'espansione" autocomplete="off"></div><div class="list" id="as-list"><p class="loading">Carico…</p></div>`, { full: true });
+  try { await loadIndex(group); } catch (e) { L.sheet.querySelector('#as-list').innerHTML = '<p class="empty">Serve la connessione.</p>'; return; }
+  const draw = () => { L.sheet.querySelector('#as-list').innerHTML = allSetsHtml(group, L.sheet.querySelector('#as-q').value); };
+  draw();
+  L.sheet.querySelector('#as-q').addEventListener('input', debounce(draw, 150));
+  L.sheet.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-set]');
+    if (!b) return;
+    await closeLayer();
+    onPick(b.dataset.set);
+  });
+}
+async function openSet(group, setId) {
+  const info = setInfo(setId) || { name: setId, official: 0 };
+  const L = openLayer(`${sheetHead(info.name)}<p class="loading">Carico le carte…</p>`, { full: true, onClose: renderCurrent });
+  let mode = 'all';
+  let d = null;
+  try { d = await setCards(catLang(group), setId); } catch (e) { /* sotto */ }
+  if (!d) { L.sheet.innerHTML = `${sheetHead(info.name)}<p class="empty">Non riesco a scaricare le carte: serve la connessione.</p>`; return; }
+  const official = info.official || d.official;
+  const draw = () => {
+    const mine = new Map();
+    for (const i of ownedInGroup(group)) if (i.setId === setId) { const k = normNum(i.n); mine.set(k, (mine.get(k) || 0) + (i.qty || 1)); }
+    const p = progressOf(group, setId, official);
+    const pct = official ? Math.min(100, Math.round((p.base / official) * 100)) : 0;
+    const cards = d.cards.filter((c) => mode === 'all' || (mode === 'miss' ? !mine.has(normNum(c.n)) : mine.has(normNum(c.n))));
+    L.sheet.innerHTML = `${sheetHead(info.name)}
+      <p class="hint">${p.base} su ${official} (${pct}%)${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</p>
+      <div class="bar" style="margin-bottom:12px"><i style="width:${pct}%"></i></div>
+      <div class="seg" id="ss-mode"><button data-m="all"${mode === 'all' ? ' class="on"' : ''}>Tutte</button><button data-m="miss"${mode === 'miss' ? ' class="on"' : ''}>Mancanti</button><button data-m="have"${mode === 'have' ? ' class="on"' : ''}>Possedute</button></div>
+      <button class="btn ghost wide" id="ss-raffica" style="margin:0 0 12px">Aggiungi a raffica da questa espansione</button>
+      <div class="grid">${cards.map((c) => {
+        const q = mine.get(normNum(c.n));
+        const wished = state.items.some((i) => i.list === 'wish' && i.card === c.id);
+        return `<button class="tile ${q ? 'owned' : 'missing'}" data-card="${esc(c.id)}">${imgTag(c.img, 'img', 'low', c.name)}${q > 1 ? `<span class="qty">×${q}</span>` : ''}${wished ? '<span class="flag">Desiderata</span>' : ''}<div class="cap"><b>${esc(c.name)}</b><span>${esc(c.n)}</span></div></button>`;
+      }).join('')}</div>`;
+  };
+  L.refresh = draw;
+  draw();
+  L.sheet.addEventListener('click', async (e) => {
+    const m = e.target.closest('[data-m]');
+    if (m) { mode = m.dataset.m; draw(); return; }
+    if (e.target.id === 'ss-raffica') {
+      await closeLayer();
+      if (groupOf(add.lang) !== group) add.lang = group === 'ja' ? 'ja' : 'it';
+      showScreen('add');
+      chooseSet(setId);
+      return;
+    }
+    const t = e.target.closest('[data-card]');
+    if (!t) return;
+    const card = d.cards.find((c) => c.id === t.dataset.card);
+    const mine = ownedOf(card.id).filter((i) => groupOf(i.lang) === group);
+    if (mine.length === 1) openItem(mine[0].id);
+    else if (mine.length > 1) openChooser(card, mine);
+    else openMissing(group, setId, card);
+  });
+}
+function openChooser(card, items) {
+  const L = openLayer(`${sheetHead(card.name)}<p class="hint">Avete più schede di questa carta: quale apro?</p><div class="list">${items.map((i) => `<button class="lrow" data-i="${esc(i.id)}"><span class="t"><b>${esc(LANGS[i.lang])} · ${esc(VARIANTS[i.variant] || i.variant)} · ${esc(i.cond)}</b><span>${esc(i.place || 'Senza posizione')} · ${i.qty || 1} ${(i.qty || 1) === 1 ? 'copia' : 'copie'}</span></span></button>`).join('')}</div>`);
+  L.sheet.addEventListener('click', async (e) => { const b = e.target.closest('[data-i]'); if (b) { await closeLayer(); openItem(b.dataset.i); } });
+}
+/* Carta mancante: «Aggiungi» la aggiunge con le scelte della raffica, oppure va nei desideri. */
+function openMissing(group, setId, card) {
+  const lang = group === 'ja' ? 'ja' : (add.lang === 'ja' ? 'it' : add.lang);
+  const info = setInfo(setId) || {};
+  const wished = state.items.find((i) => i.list === 'wish' && i.card === card.id);
+  const L = openLayer(`${sheetHead(card.name)}
+    <div class="big-card">${imgTag(card.img, 'cimg', 'high', card.name)}<div class="t"><b>${esc(card.name)}</b><div class="m">${esc(info.name || setId)} · ${esc(card.n)}${info.official ? '/' + info.official : ''}</div><div class="m">Valore: <span class="price" id="mi-price">…</span></div></div></div>
+    <p class="hint">«Aggiungi» la mette in collezione in ${esc(LANGS[lang])}, ${esc(add.cond)}${add.place ? ', ' + esc(add.place) : ''} (le scelte della raffica).</p>
+    <div class="sheet-actions"><button class="btn primary" data-a="have">Aggiungi</button><button class="btn ghost" data-a="wish">${wished ? 'Già nei desideri' : 'Nei desideri'}</button></div>`);
+  cardDetail(lang, card.id).then((dt) => {
+    const p = prices[card.id];
+    const el = L.sheet.querySelector('#mi-price');
+    if (el) el.textContent = p ? money(p.t || p.a || null) : '—';
+    card._d = dt;
+  }).catch(() => {});
+  L.sheet.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-a]');
+    if (!b) return;
+    const dt = card._d;
+    const full = { ...card, setId, rarity: dt && dt.rarity, category: dt && dt.category, dex: (dt && dt.dex) || card.dex };
+    if (b.dataset.a === 'have') {
+      addCard(full, { lang, variant: defaultVariant(dt, 'auto'), cond: add.cond, place: add.place });
+      await closeLayer();
+      toast(`${card.name} aggiunta.`);
+    } else if (!wished) {
+      addCard(full, { lang, variant: defaultVariant(dt, 'auto'), cond: 'NM', place: '', list: 'wish' });
+      await closeLayer();
+      toast(`${card.name} è nei desideri.`);
+    }
+  });
+}
+
+/* ================= AGGIUNGI A RAFFICA =================
+   1. Si sceglie l'espansione: per nome, dal numero con il totale (025/165), dal simbolo o dal nome del Pokémon.
+   2. Si scrive solo il numero e si preme Invio. Lingua, condizione, posizione e destinazione valgono per tutta la raffica. */
+const add = {
+  lang: pref('addLang', 'it'), cond: pref('addCond', 'NM'), place: pref('addPlace', ''), vfix: pref('addVar', 'auto'), dest: '',
+  set: null, cards: null, cur: null, curDetail: null, curVariant: null, session: [], seq: 0, searchSeq: 0, alpha: false,
+};
+function defaultVariant(detail, vfix) {
+  const v = detail && detail.variants;
+  if (vfix && vfix !== 'auto' && (!v || v[vfix])) return vfix;
+  if (!v) return 'normal';
+  if (v.normal) return 'normal';
+  if (v.holo) return 'holo';
+  if (v.reverse) return 'reverse';
+  if (v.firstEdition) return 'firstEdition';
+  return 'normal';
+}
+function renderAddOpts() {
+  if (add.place && !state.places.includes(add.place)) add.place = '';
+  if (!add.optsOpen) {
+    const vName = { auto: 'variante automatica', reverse: 'Reverse', holo: 'Holo' }[add.vfix];
+    $('add-opts').innerHTML = `<button class="opt-sum" id="add-opts-open"><span>${esc(LANGS[add.lang])} · ${esc(add.cond)} · ${esc(vName)} · ${esc(add.dest ? 'nei Desideri' : add.place || 'senza posizione')}</span><b>Cambia</b></button>`;
+    return;
+  }
+  $('add-opts').innerHTML = `<button class="opt-sum" id="add-opts-close"><span>Valgono per tutte le carte della raffica</span><b>Chiudi</b></button>
+    <div class="optline"><span>Lingua</span><div class="chips">${['it', 'en', 'ja'].map((l) => `<button class="chip${add.lang === l ? ' on' : ''}" data-alang="${l}">${LANGS[l]}</button>`).join('')}</div></div>
+    <div class="optline"><span>Condizione</span><div class="chips">${['NM', 'EX', 'GD', 'LP'].map((c) => `<button class="chip${add.cond === c ? ' on' : ''}" data-acond="${c}">${c}</button>`).join('')}<select id="add-cond-more" aria-label="Altre condizioni" style="width:auto">${CONDS.map(([c, t]) => `<option value="${c}"${add.cond === c ? ' selected' : ''}>${c} · ${t}</option>`).join('')}</select></div></div>
+    <div class="optline"><span>Variante</span><div class="chips">${[['auto', 'Automatica'], ['reverse', 'Reverse'], ['holo', 'Holo']].map(([k, t]) => `<button class="chip${add.vfix === k ? ' on' : ''}" data-avar="${k}">${t}</button>`).join('')}</div></div>
+    <div class="optline"><span>Posizione</span><select id="add-place">${placeOptions(add.place)}</select></div>
+    <div class="optline"><span>Dove</span><div class="chips"><button class="chip${!add.dest ? ' on' : ''}" data-adest="">Collezione</button><button class="chip${add.dest === 'wish' ? ' on' : ''}" data-adest="wish">Desideri</button></div></div>`;
+  bindPlaceSelect($('add-place'), (v) => { add.place = v; setPref('addPlace', v); });
+}
+function renderAdd() {
+  renderAddOpts();
+  $('add-step-set').hidden = !!add.set;
+  $('add-step-num').hidden = !add.set;
+  if (add.set) renderAddSet(); else if (!$('add-q').value.trim()) runAddSearch();
+  renderSession();
+}
+function renderAddSet() {
+  const s = setInfo(add.set) || { name: add.set, official: 0 };
+  $('add-set').innerHTML = `${s.logo ? `<img src="${esc(asset(s.logo))}" alt="">` : ''}<div class="t"><b>${esc(s.name)}</b><span>${s.official ? s.official + ' carte' : ''}${s.total > s.official ? ` (+${s.total - s.official})` : ''} · ${esc(LANGS[add.lang])}</span></div><button class="btn ghost small" id="add-change">Cambia</button>`;
+  if (!add.cards) $('add-preview').innerHTML = '<p class="loading">Carico le carte dell\'espansione…</p>';
+}
+async function chooseSet(setId, presetNum) {
+  add.set = setId;
+  add.cards = null;
+  add.cur = null;
+  const recent = pref('recentSets', []).filter((r) => !(r.id === setId && r.g === groupOf(add.lang)));
+  recent.unshift({ id: setId, g: groupOf(add.lang) });
+  setPref('recentSets', recent.slice(0, 6));
+  renderAdd();
+  const seq = ++add.seq;
+  try {
+    const d = await setCards(catLang(groupOf(add.lang)), setId);
+    if (seq !== add.seq) return;
+    add.cards = d ? d.cards : [];
+    if (!d) toast('Non riesco a scaricare le carte di questa espansione.');
+  } catch (e) {
+    if (seq !== add.seq) return;
+    add.cards = [];
+    toast('Serve la connessione per scaricare le carte di questa espansione.');
+  }
+  $('add-num').value = presetNum || '';
+  updatePreview();
+  $('add-num').focus();
+}
+function backToSets() {
+  add.set = null; add.cards = null; add.cur = null; add.seq++;
+  renderAdd();
+  $('add-q').focus();
+}
+function updatePreview() {
+  const box = $('add-preview');
+  const raw = $('add-num').value.trim();
+  if (!add.cards) return;
+  if (!raw) {
+    add.cur = null;
+    box.innerHTML = `<p class="hint">Scrivi il numero stampato in basso sulla carta (per esempio 25 oppure 025/165) e premi Invio.</p>`;
+    return;
+  }
+  const n = normNum(raw);
+  const c = add.cards.find((x) => normNum(x.n) === n);
+  if (!c) { add.cur = null; box.innerHTML = `<p class="hint">Nessuna carta con il numero ${esc(raw)} in questa espansione.</p>`; return; }
+  if (!add.cur || add.cur.id !== c.id) { add.cur = c; add.curDetail = null; add.curVariant = null; loadCurDetail(c); }
+  drawPreview();
+}
+function loadCurDetail(c) {
+  cardDetail(add.lang, c.id).then((d) => { if (add.cur && add.cur.id === c.id) { add.curDetail = d; drawPreview(); } }).catch(() => {});
+}
+function drawPreview() {
+  const c = add.cur;
+  if (!c) return;
+  const d = add.curDetail;
+  const s = setInfo(add.set) || {};
+  const v = add.curVariant || defaultVariant(d, add.vfix);
+  const avail = d && d.variants;
+  const vKeys = Object.keys(VARIANTS).filter((k) => !avail || avail[k]);
+  const p = prices[c.id];
+  const unit = p ? (v === 'reverse' ? (p.th || p.ah) : (p.t || p.a)) || null : null;
+  const have = haveText(c.id);
+  $('add-preview').innerHTML = `<div class="preview">${imgTag(c.img, 'cimg', 'low', c.name)}
+    <div class="t"><b>${esc(c.name)}</b>
+      <div class="m">${esc(c.n)}${s.official ? '/' + s.official : ''}${d && d.rarity ? ' · ' + esc(rarLabel(d.rarity)) : ''}</div>
+      <div class="m">Valore: <span class="price">${money(unit)}</span></div>
+      ${have ? `<div class="have">${esc(have)}</div>` : ''}
+      <div class="chips">${vKeys.map((k) => `<button class="chip${v === k ? ' on' : ''}" data-pvar="${k}">${VARIANTS[k]}</button>`).join('')}</div>
+    </div></div>`;
+}
+function addCurrent() {
+  const c = add.cur;
+  if (!c) { toast($('add-num').value.trim() ? 'Nessuna carta con questo numero.' : 'Scrivi il numero della carta.'); return; }
+  const d = add.curDetail;
+  const card = { ...c, setId: add.set, rarity: d && d.rarity, category: d && d.category, dex: d && d.dex };
+  const variant = add.curVariant || defaultVariant(d, add.vfix);
+  const r = addCard(card, { lang: add.lang, variant, cond: add.cond, place: add.dest ? '' : add.place, list: add.dest });
+  if (add.dest === 'wish' && r.merged) toast(`${c.name} era già nei desideri.`);
+  else {
+    const row = add.session.find((x) => x.id === r.item.id);
+    if (row) row.n++; else add.session.unshift({ id: r.item.id, n: 1 });
+  }
+  $('add-num').value = '';
+  add.cur = null;
+  updatePreview();
+  renderSession();
+  renderTotals();
+  $('add-num').focus();
+}
+function renderSession() {
+  const box = $('add-session');
+  add.session = add.session.filter((r) => state.items.some((i) => i.id === r.id));
+  if (!add.session.length) { box.innerHTML = ''; return; }
+  const tot = add.session.reduce((s, r) => s + r.n, 0);
+  box.innerHTML = `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questa raffica: ${tot}</h2><button class="btn ghost small" id="add-end">Fine</button></div>
+    ${add.session.map((r) => {
+      const it = state.items.find((i) => i.id === r.id);
+      return `<div class="srow">${it.img ? `<img src="${esc(imgSrc(it.img, 'low'))}" alt="" loading="lazy" data-fb="1">` : '<span style="width:34px"></span>'}
+        <div class="t"><b>${esc(it.name)}</b><span>${esc(it.n)} · ${esc(VARIANTS[it.variant] || it.variant)} · ${esc(it.cond)}${it.list === 'wish' ? ' · Desideri' : ''}</span></div>
+        <b>×${r.n}</b><button class="mini-btn" data-undo="${esc(r.id)}" aria-label="Togli una copia">−</button></div>`;
+    }).join('')}</div>`;
+}
+function undoSession(id) {
+  const r = add.session.find((x) => x.id === id);
+  const it = state.items.find((i) => i.id === id);
+  if (!r || !it) return;
+  r.n--;
+  if ((it.qty || 1) > 1) it.qty--; else state.items.splice(state.items.indexOf(it), 1);
+  it.updatedAt = Date.now();
+  if (r.n <= 0) add.session.splice(add.session.indexOf(r), 1);
+  saveState();
+  renderSession();
+  renderTotals();
+  if (add.cur) drawPreview();
+}
+/* Ricerca dell'espansione: nome, numero con il totale, oppure nome del Pokémon. */
+const runAddSearchSoon = debounce(() => runAddSearch(), 300);
+async function runAddSearch() {
+  const box = $('add-results');
+  const q = $('add-q').value.trim();
+  const group = groupOf(add.lang);
+  const seq = ++add.searchSeq;
+  let ix = idx[group];
+  if (!ix) {
+    box.innerHTML = '<p class="loading">Carico l\'elenco delle espansioni (solo la prima volta)…</p>';
+    try { ix = await loadIndex(group); } catch (e) { if (seq === add.searchSeq) box.innerHTML = '<p class="empty">Serve la connessione, la prima volta, per scaricare l\'elenco delle espansioni.</p>'; return; }
+    if (seq !== add.searchSeq) return;
+  }
+  if (!q) {
+    const recent = pref('recentSets', []).filter((r) => r.g === group && ix.byId.has(r.id)).map((r) => ix.byId.get(r.id));
+    box.innerHTML = `${recent.length ? `<div class="group-h">Usate di recente</div><div class="list">${recent.map(setRowHtml).join('')}</div>` : ''}
+      <p class="hint" style="margin-top:12px">Non sai il nome? Scrivi il numero con il totale come è stampato sulla carta (per esempio 025/165), il codice delle promo (per esempio SWSH151), il nome del Pokémon, oppure riconosci il simbolo qui sotto.</p>
+      <div class="list">${allSetsHtml(group, '')}</div>`;
+    return;
+  }
+  // Carte promo «Black Star»: il codice è stampato senza barra (SWSH151, SM210, XY123, SVP 085, MEP 012…).
+  const promo = group === 'x' && q.replace(/[\s-]+/g, '').match(/^(swsh|hgss|svp|mep|sm|xy|bw|dp)(\d{1,4})$/i);
+  if (promo) {
+    const pre = promo[1].toLowerCase();
+    const setId = pre === 'svp' || pre === 'mep' ? pre : pre + 'p';
+    const want = pre === 'svp' || pre === 'mep' ? normNum(promo[2]) : normNum(pre + promo[2]);
+    box.innerHTML = '<p class="loading">Cerco la carta promo…</p>';
+    let found = [];
+    try {
+      const d = await setCards(catLang(group), setId);
+      const c = d && d.cards.find((x) => normNum(x.n) === want);
+      if (c && ix.byId.has(setId)) found = [{ c, s: ix.byId.get(setId) }];
+    } catch (e) { /* sotto */ }
+    if (seq !== add.searchSeq) return;
+    box.innerHTML = found.length ? pickTilesHtml(found) : `<p class="empty">Non trovo la promo ${esc(q.toUpperCase())}. Controlla il codice, oppure cercala per nome.</p>`;
+    return;
+  }
+  // Numero con il totale (025/165): si cercano le espansioni con quel totale. Lo stesso numero può esistere
+  // in espansioni diverse: si mostrano tutte, con il simbolo, da confrontare con quello stampato sulla carta.
+  const m = q.match(/^\s*([a-z]*\d+[a-z]?)\s*\/\s*([a-z]*)(\d+)\s*$/i);
+  if (m) {
+    const den = parseInt(m[3], 10);
+    const cands = ix.sets.filter((s) => s.official === den || s.total === den).reverse().slice(0, 16);
+    if (!cands.length) { box.innerHTML = `<p class="empty">Nessuna espansione con ${den} carte. Controlla il numero, oppure cerca per nome.</p>`; return; }
+    box.innerHTML = '<p class="loading">Cerco la carta…</p>';
+    const found = [];
+    await pool(cands, 4, async (s) => {
+      try {
+        const d = await setCards(catLang(group), s.id);
+        const c = d && d.cards.find((x) => normNum(x.n) === normNum(m[1]));
+        if (c) found.push({ c, s });
+      } catch (e) { /* salta */ }
+    });
+    if (seq !== add.searchSeq) return;
+    found.sort((a, b) => (b.s.official === den) - (a.s.official === den) || b.s.order - a.s.order);
+    box.innerHTML = found.length
+      ? pickTilesHtml(found)
+      : `<p class="empty">Non trovo la carta ${esc(m[1])} nelle espansioni da ${den} carte. Prova a cercarla per nome.</p>`;
+    return;
+  }
+  const f = q.toLowerCase();
+  const sets = [...ix.sets].reverse().filter((s) => `${s.name} ${s.nameEn} ${s.id}`.toLowerCase().includes(f)).slice(0, 20);
+  box.innerHTML = `${sets.length ? `<div class="group-h">Espansioni</div><div class="list">${sets.map(setRowHtml).join('')}</div>` : ''}
+    <div class="group-h">Carte con questo nome</div><div id="add-cards"><p class="loading">${q.length < 3 ? 'Scrivi almeno 3 lettere per cercare le carte.' : 'Cerco…'}</p></div>`;
+  if (q.length < 3) return;
+  try {
+    const cards = await searchCards(add.lang, q);
+    if (seq !== add.searchSeq) return;
+    const el = $('add-cards');
+    if (!el) return;
+    el.innerHTML = cards.length
+      ? `<div class="grid">${cards.map((c) => `<button class="tile" data-pick="${esc(c.setId)}" data-num="${esc(c.n)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span>${esc((ix.byId.get(c.setId) || {}).name || c.setId)} · ${esc(c.n)}</span></div></button>`).join('')}</div>`
+      : '<p class="hint">Nessuna carta con questo nome.</p>';
+  } catch (e) {
+    const el = $('add-cards');
+    if (el && seq === add.searchSeq) el.innerHTML = '<p class="hint">Serve la connessione per cercare le carte.</p>';
+  }
+}
+/* Carte trovate dal numero: immagine, nome, espansione e il suo simbolo, da confrontare con la carta in mano. */
+function pickTilesHtml(found) {
+  return `<p class="hint">${found.length > 1 ? 'Lo stesso numero esiste in più espansioni: tocca quella con il simbolo uguale alla tua carta.' : 'Tocca la carta se è uguale alla tua:'}</p>
+    <div class="grid">${found.map(({ c, s }) => `<button class="tile" data-pick="${esc(s.id)}" data-num="${esc(c.n)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span class="setline">${s.symbol ? `<img class="sym-mini" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}${esc(s.name)}</span><span>${esc(c.n)}${s.official ? '/' + s.official : ''}</span></div></button>`).join('')}</div>
+    <p class="hint" style="margin-top:12px">Non è nessuna di queste? Cancella e scrivi il nome del Pokémon, oppure scegli l'espansione dal simbolo.</p>`;
+}
+function setRowHtml(s) {
+  return `<button class="lrow" data-pick="${esc(s.id)}">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${esc(s.serieName)} · ${s.official} carte</span></span></button>`;
+}
+
+/* ================= DESIDERI E DA SCAMBIARE ================= */
+let wishTab = 'wish';
+function renderWish() {
+  const list = wishTab === 'wish'
+    ? state.items.filter((i) => i.list === 'wish').sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
+    : owned().filter((i) => i.trade).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  let value = 0;
+  for (const it of list) value += itemValue(it) || 0;
+  $('wish-totals').innerHTML = list.length ? `<div class="tot main"><b>${money(value)}</b><span>${wishTab === 'wish' ? 'per prenderle tutte' : 'valore'}</span></div><div class="tot"><b>${numFmt.format(list.reduce((s, i) => s + (wishTab === 'wish' ? 1 : i.qty || 1), 0))}</b><span>carte</span></div>` : '';
+  $('wish-grid').innerHTML = list.map((it) => tileHtml(it, wishTab === 'wish' && ownedOf(it.card).length ? `<span style="color:var(--red-dark);font-weight:600">Già in collezione</span>` : '')).join('');
+  const empty = $('wish-empty');
+  empty.hidden = list.length > 0;
+  empty.innerHTML = wishTab === 'wish'
+    ? '<b>Nessun desiderio</b>Da Espansioni toccate una carta mancante e scegliete «Nei desideri», oppure in Aggiungi scegliete «Dove: Desideri».'
+    : '<b>Niente da scambiare</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
+}
+
+/* ================= POKÉDEX =================
+   Una carta per Pokémon. La carta «del Pokédex» la scegliete voi; finché non la scegliete vale la prima aggiunta.
+   Per i Pokémon che mancano si mostra in grigio una carta del catalogo, sempre la stessa. */
+const DEX_TOTAL = DEX_NAMES.length;
+const dexName = (n) => DEX_NAMES[n - 1] || '';
+const dexPad = (n) => '#' + String(n).padStart(4, '0');
+function dexGen(n) { let g = 0; for (let i = 0; i < DEX_GEN_START.length; i++) if (n >= DEX_GEN_START[i]) g = i + 1; return g; }
+/* Carte possedute per numero di Pokédex. */
+function dexOwnedMap() {
+  const m = new Map();
+  for (const it of owned()) {
+    if (!it.dex) continue;
+    if (!m.has(it.dex)) m.set(it.dex, []);
+    m.get(it.dex).push(it);
+  }
+  return m;
+}
+/* La carta del Pokédex: quella scelta (la più recente se due telefoni ne hanno scelta una diversa), altrimenti la prima aggiunta. */
+function dexRep(items) {
+  if (!items || !items.length) return null;
+  const chosen = items.filter((i) => i.rep).sort((a, b) => (b.repAt || 0) - (a.repAt || 0))[0];
+  return chosen || items.slice().sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0))[0];
+}
+function setDexRep(it) {
+  const now = Date.now();
+  for (const o of owned()) if (o !== it && o.dex === it.dex && o.rep) { o.rep = false; o.updatedAt = now; }
+  it.rep = true; it.repAt = now; it.updatedAt = now;
+  saveState();
+}
+/* Raccoglitore del Pokédex in cui va un numero (i raccoglitori si impostano in Altro). */
+function binderOf(n) {
+  let b = null;
+  for (const x of state.binders.list.slice().sort((a, b2) => a.from - b2.from)) if (n >= x.from) b = x;
+  return b ? b.name : '';
+}
+/* Tutte le carte esistenti di un Pokémon (catalogo inglese, il più completo), dalla più recente. */
+async function dexCards(n) {
+  const list = await cached('dex:' + n, 14 * DAY, async () => {
+    const d = await api(`en/cards?dexId=eq:${n}`);
+    return (d || []).map((c) => ({ id: c.id, n: c.localId, name: c.name, img: c.image || '' }));
+  });
+  const dex = [n];
+  const ix = await loadIndex('x');
+  return list
+    .map((c) => ({ ...c, dex, setId: setIdOfCard(c.id, 'x') }))
+    .filter((c) => c.setId && ix.byId.has(c.setId))
+    .sort((a, b) => ix.byId.get(b.setId).order - ix.byId.get(a.setId).order || numSort(a.n, b.n));
+}
+async function dexPlaceholderImg(n) {
+  const withImg = (await dexCards(n)).filter((c) => c.img);
+  if (!withImg.length) return '';
+  return withImg[(n * 2654435761) % withImg.length].img;
+}
+
+let dexF = { mode: 'all', gen: 0 };
+let dexLimit = 150, dexObserver = null, dexImgObserver = null;
+const dexImgQueue = [];
+let dexImgRunning = 0;
+function dexImgPump() {
+  while (dexImgRunning < 4 && dexImgQueue.length) {
+    const el = dexImgQueue.shift();
+    if (!el.isConnected) continue;
+    dexImgRunning++;
+    dexPlaceholderImg(Number(el.dataset.dexph))
+      .then((img) => { if (img && el.isConnected) el.outerHTML = imgTag(img, 'img', 'low', ''); })
+      .catch(() => {})
+      .finally(() => { dexImgRunning--; dexImgPump(); });
+  }
+}
+function dexList() {
+  const q = $('dex-q').value.trim().toLowerCase().replace(/^#/, '');
+  const have = dexOwnedMap();
+  const out = [];
+  for (let n = 1; n <= DEX_TOTAL; n++) {
+    if (dexF.gen && dexGen(n) !== dexF.gen) continue;
+    const has = have.has(n);
+    if (dexF.mode === 'have' && !has) continue;
+    if (dexF.mode === 'miss' && has) continue;
+    if (q && !(/^\d+$/.test(q) ? String(n).startsWith(String(Number(q))) || n === Number(q) : dexName(n).toLowerCase().includes(q))) continue;
+    out.push(n);
+  }
+  return { out, have };
+}
+function renderDex() {
+  const have = dexOwnedMap();
+  const taken = [...have.keys()].filter((n) => n <= DEX_TOTAL).length;
+  const pct = Math.floor((taken / DEX_TOTAL) * 100);
+  $('dex-totals').innerHTML = `<div class="tot main"><b>${numFmt.format(taken)} su ${numFmt.format(DEX_TOTAL)}</b><span>Pokémon presi</span><div class="bar"><i style="width:${pct}%"></i></div></div>
+    <div class="tot"><b>${pct}%</b><span>completo</span></div>
+    <div class="tot"><b>${numFmt.format(DEX_TOTAL - taken)}</b><span>mancanti</span></div>`;
+  document.querySelectorAll('#dex-mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === dexF.mode));
+  document.querySelectorAll('#dex-gen button').forEach((b) => b.classList.toggle('on', Number(b.dataset.g) === dexF.gen));
+  const { out } = dexList();
+  const shown = out.slice(0, dexLimit);
+  $('dex-grid').innerHTML = shown.map((n) => {
+    const rep = dexRep(have.get(n));
+    return `<button class="tile${rep ? '' : ' missing'}" data-dex="${n}">
+      ${rep ? imgTag(rep.img, 'img', 'low', dexName(n)) : `<div class="img noimg" data-dexph="${n}"></div>`}
+      <div class="cap"><b>${esc(dexName(n))}</b><span>${dexPad(n)}${rep && have.get(n).length > 1 ? ` · ${have.get(n).length} carte` : ''}</span></div>
+    </button>`;
+  }).join('');
+  const empty = $('dex-empty');
+  empty.hidden = out.length > 0;
+  empty.innerHTML = dexF.mode === 'have' && !taken
+    ? '<b>Nessun Pokémon ancora</b>Le carte che aggiungete compaiono qui da sole. Le carte appena inserite servono qualche secondo per trovare il loro numero.'
+    : '<b>Nessun Pokémon trovato</b>Prova un altro nome o numero.';
+  // Immagini grigie dei mancanti, solo quando sono sullo schermo
+  if (dexImgObserver) dexImgObserver.disconnect();
+  if ('IntersectionObserver' in window) {
+    dexImgObserver = new IntersectionObserver((en) => {
+      for (const e of en) if (e.isIntersecting) { dexImgObserver.unobserve(e.target); dexImgQueue.push(e.target); }
+      dexImgPump();
+    }, { rootMargin: '300px' });
+    document.querySelectorAll('#dex-grid [data-dexph]').forEach((el) => dexImgObserver.observe(el));
+  }
+  const more = $('dex-more');
+  more.innerHTML = out.length > shown.length ? `<p class="loading center">Altri ${numFmt.format(out.length - shown.length)} Pokémon…</p>` : '';
+  if (dexObserver) dexObserver.disconnect();
+  if (out.length > shown.length && 'IntersectionObserver' in window) {
+    dexObserver = new IntersectionObserver((en) => { if (en.some((e) => e.isIntersecting)) { dexLimit += 150; renderDex(); } }, { rootMargin: '600px' });
+    dexObserver.observe(more);
+  }
+  if (state.items.some((i) => i.dex === undefined && !enrichTried.has(i.id))) enrichMissing();
+}
+/* Scheda di un Pokémon: la carta del Pokédex, le altre vostre carte e tutte quelle esistenti. */
+function openDex(n) {
+  const L = openLayer('', { full: true, onClose: () => renderCurrent() });
+  let catalog = null, catalogOpen = false;
+  const draw = () => {
+    const items = (dexOwnedMap().get(n) || []).slice().sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    const rep = dexRep(items);
+    const others = items.filter((i) => i !== rep);
+    const binder = binderOf(n);
+    const showCat = !rep || catalogOpen;
+    L.sheet.innerHTML = `${sheetHead(`${dexPad(n)} ${dexName(n)}`)}
+      ${rep ? `<div class="big-card">
+        ${imgTag(rep.img, 'cimg', 'high', rep.name)}
+        <div class="t">
+          <b>Carta del Pokédex</b>
+          <div class="m">${esc(rep.name)}</div>
+          <div class="m">${esc(setNameOf(rep))} · ${esc(rep.n)}</div>
+          <div class="m">${esc(LANGS[rep.lang])}${rep.variant !== 'normal' ? ' · ' + esc(VARIANTS[rep.variant] || '') : ''}</div>
+          ${binder ? `<div class="m" style="margin-top:8px">Raccoglitore<br><b class="binder">${esc(binder)}</b></div>` : `<div class="m" style="margin-top:8px">Raccoglitore: impostatelo in Altro.</div>`}
+          ${rep.rep ? '' : '<div class="m" style="margin-top:8px">Scelta in automatico: è la prima che avete aggiunto.</div>'}
+          <button class="btn ghost small" data-open="${esc(rep.id)}" style="margin-top:10px">Apri la scheda</button>
+        </div>
+      </div>` : `<div class="empty" style="margin:6px 0 4px"><b>Non avete ancora ${esc(dexName(n))}</b>Qui sotto tutte le sue carte: toccatene una per aggiungerla o metterla nei desideri.${binder ? `<br>Andrà nel raccoglitore <b>${esc(binder)}</b>.` : ''}</div>`}
+      ${others.length ? `<div class="group-h">Le altre vostre carte di ${esc(dexName(n))} (${others.length})</div>
+        <div class="grid">${others.map((it) => `<div class="dex-other">${tileHtml(it)}<button class="btn ghost small wide" data-rep="${esc(it.id)}">Usa questa</button></div>`).join('')}</div>` : ''}
+      <div class="group-h">Tutte le carte di ${esc(dexName(n))}</div>
+      <div id="dx-cat">${showCat
+        ? (catalog ? (catalog.length ? `<div class="grid">${catalog.map((c) => `<button class="tile${ownedOf(c.id).length ? ' owned' : ''}" data-cpick="${esc(c.id)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span>${esc((setInfo(c.setId) || {}).name || c.setId)} · ${esc(c.n)}</span></div></button>`).join('')}</div>` : '<p class="hint">Nessuna carta trovata nel catalogo.</p>') : '<p class="loading">Carico le carte…</p>')
+        : '<button class="btn ghost wide" id="dx-more">Mostra tutte le carte esistenti</button>'}</div>`;
+  };
+  const loadCat = () => {
+    if (catalog) return;
+    dexCards(n).then((c) => { catalog = c; draw(); }).catch(() => { const el = L.sheet.querySelector('#dx-cat'); if (el) el.innerHTML = '<p class="hint">Serve la connessione per vedere le carte.</p>'; });
+  };
+  L.refresh = () => { draw(); if (!dexRep(dexOwnedMap().get(n))) loadCat(); };
+  L.refresh();
+  L.sheet.addEventListener('click', (e) => {
+    const o = e.target.closest('[data-open]'), r = e.target.closest('[data-rep]'), t = e.target.closest('[data-item]'), c = e.target.closest('[data-cpick]');
+    if (o) return openItem(o.dataset.open);
+    if (r) { const it = state.items.find((x) => x.id === r.dataset.rep); if (it) { setDexRep(it); draw(); toast(`${it.name} è la carta del Pokédex.`); } return; }
+    if (t) return openItem(t.dataset.item);
+    if (e.target.id === 'dx-more') { catalogOpen = true; draw(); loadCat(); return; }
+    if (c && catalog) { const card = catalog.find((x) => x.id === c.dataset.cpick); if (card) openMissing('x', card.setId, card); }
+  });
+}
+function bindDex() {
+  $('dex-q').addEventListener('input', debounce(() => { dexLimit = 150; renderDex(); }, 150));
+  $('dex-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-m]'); if (b) { dexF.mode = b.dataset.m; dexLimit = 150; renderDex(); } });
+  $('dex-gen').innerHTML = ['Tutte', ...DEX_GEN_START.map((_, i) => `${i + 1}ª gen.`)].map((l, i) => `<button class="chip" data-g="${i}">${l}</button>`).join('');
+  $('dex-gen').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (b) { dexF.gen = Number(b.dataset.g); dexLimit = 150; renderDex(); window.scrollTo(0, 0); } });
+  $('dex-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-dex]'); if (t) openDex(Number(t.dataset.dex)); });
+}
+
+/* Raccoglitori del Pokédex: nome e numero da cui parte ciascuno (le carte sono in fila per numero). */
+function renderBinders() {
+  const list = state.binders.list;
+  $('binders-list').innerHTML = list.length
+    ? list.map((b, i) => `<div class="binder-row"><input type="text" data-bname="${i}" value="${esc(b.name)}" aria-label="Nome del raccoglitore"><span>dal n.</span><input type="text" inputmode="numeric" data-bfrom="${i}" value="${b.from}" aria-label="Primo numero"><button class="btn ghost small" data-bdel="${i}">Togli</button></div>`).join('')
+      + `<p class="hint">${list.slice().sort((a, b) => a.from - b.from).map((b, i, arr) => `${esc(b.name)}: ${b.from}–${i < arr.length - 1 ? arr[i + 1].from - 1 : DEX_TOTAL}`).join(' · ')}</p>`
+    : '<p class="hint">Nessun raccoglitore ancora.</p>';
+}
+function saveBinders() { state.binders.at = Date.now(); saveState(); renderBinders(); }
+
+/* ================= ALTRO: POSIZIONI, PREZZI, BACKUP ================= */
+function renderMore() {
+  const counts = new Map();
+  for (const it of state.items) if (it.place) counts.set(it.place, (counts.get(it.place) || 0) + (it.qty || 1));
+  $('places-list').innerHTML = state.places.length
+    ? state.places.map((p, i) => `<div class="place-row"><span class="t">${esc(p)}<span>${numFmt.format(counts.get(p) || 0)} carte</span></span><button class="btn ghost small" data-pren="${i}">Rinomina</button><button class="btn ghost small" data-pdel="${i}">Togli</button></div>`).join('')
+    : '<p class="hint">Nessuna posizione ancora.</p>';
+  const at = pref('pricesAt', 0);
+  const n = Object.keys(prices).length;
+  $('prices-info').textContent = `Prezzi Cardmarket da TCGdex, aggiornati da soli una volta al giorno. ${n ? `Carte con prezzo: ${numFmt.format(n)}.` : ''} ${at ? 'Ultimo aggiornamento: ' + new Date(at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : ''}`;
+  renderBinders();
+  $('app-version').textContent = 'PokeME · versione ' + APP_VERSION;
+  if (typeof renderCloud === 'function') renderCloud();
+}
+function renamePlace(i) {
+  const old = state.places[i];
+  const v = (window.prompt('Nuovo nome per «' + old + '»:', old) || '').trim().replace(/\s+/g, ' ');
+  if (!v || v === old) return;
+  if (state.places.includes(v)) return toast('Esiste già una posizione con questo nome.');
+  state.places[i] = v;
+  for (const it of state.items) if (it.place === old) { it.place = v; it.updatedAt = Date.now(); }
+  if (add.place === old) { add.place = v; setPref('addPlace', v); }
+  mergeDupes();
+  saveState();
+  renderMore();
+}
+function deletePlace(i) {
+  const p = state.places[i];
+  const n = state.items.filter((it) => it.place === p).length;
+  if (!window.confirm(n ? `Togliere «${p}»? Le sue ${n} schede resteranno senza posizione.` : `Togliere «${p}»?`)) return;
+  state.places.splice(i, 1);
+  for (const it of state.items) if (it.place === p) { it.place = ''; it.updatedAt = Date.now(); }
+  mergeDupes();
+  saveState();
+  renderMore();
+}
+function download(name, text, type) {
+  const blob = new Blob([text], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+const today = () => new Date().toISOString().slice(0, 10);
+function backupJson() {
+  download(`PokeME backup ${today()}.json`, JSON.stringify({ app: 'PokeME', version: APP_VERSION, exportedAt: new Date().toISOString(), items: state.items, places: state.places, binders: state.binders }, null, 1), 'application/json');
+}
+function backupCsv() {
+  const cell = (v) => { const s = v == null ? '' : String(v); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const num = (n) => (n == null ? '' : String(Math.round(n * 100) / 100).replace('.', ','));
+  const head = ['Nome', 'Espansione', 'Numero', 'Lingua', 'Variante', 'Condizione', 'Quantità', 'Posizione', 'Rarità', 'Prezzo pagato', 'Valore a copia', 'Valore totale', 'Lista', 'Da scambiare', 'Note'];
+  const rows = state.items.map((it) => [it.name, setNameOf(it), it.n, LANGS[it.lang], VARIANTS[it.variant] || it.variant, it.cond, it.list ? '' : it.qty || 1, it.place, rarLabel(it.rarity),
+    num(it.paid), num(unitValue(it)), it.list ? '' : num(itemValue(it)), it.list === 'wish' ? 'Desideri' : 'Collezione', it.trade ? 'sì' : '', it.notes]);
+  download(`PokeME ${today()}.csv`, '\ufeff' + [head, ...rows].map((r) => r.map(cell).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+async function restoreBackup(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch (e) { return toast('Il file non è un backup di PokeME.'); }
+  if (!data || data.app !== 'PokeME' || !Array.isArray(data.items)) return toast('Il file non è un backup di PokeME.');
+  if (!window.confirm(`Il backup contiene ${data.items.length} schede. Le unisco alla collezione? Per le schede presenti in entrambi vince la versione modificata per ultima.`)) return;
+  const byId = new Map(state.items.map((i) => [i.id, i]));
+  let added = 0, updated = 0;
+  for (const it of data.items) {
+    if (!it || !it.id || !it.card) continue;
+    const ex = byId.get(it.id);
+    if (!ex) { state.items.push(it); added++; } else if ((it.updatedAt || 0) > (ex.updatedAt || 0)) { Object.assign(ex, it); updated++; }
+  }
+  for (const p of data.places || []) if (typeof p === 'string' && !state.places.includes(p)) state.places.push(p);
+  if (data.binders && Array.isArray(data.binders.list) && (data.binders.at || 0) > (state.binders.at || 0)) state.binders = data.binders;
+  mergeDupes();
+  saveState();
+  renderCurrent();
+  toast(`Ripristino fatto: ${added} schede aggiunte, ${updated} aggiornate.`);
+}
+
+/* ================= AGGIORNAMENTO AUTOMATICO =================
+   version.json dice qual è l'ultima versione pubblicata: se è più nuova e non c'è niente di aperto
+   la pagina si ricarica da sola; altrimenti compare un avviso. Le carte stanno nel telefono: ricaricare non le tocca. */
+async function checkUpdate() {
+  if (!navigator.onLine || location.protocol === 'file:') return;
+  let latest = 0;
+  try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); latest = Number((await r.json()).version) || 0; } catch (e) { return; }
+  if (latest <= APP_VERSION) return;
+  const go = () => location.replace(location.pathname + '?v=' + latest);
+  let tried = '';
+  try { tried = sessionStorage.getItem('pokeme.updateTried'); sessionStorage.setItem('pokeme.updateTried', String(latest)); } catch (e) { /* niente */ }
+  if (!layers.length && !add.session.length && tried !== String(latest)) return go();
+  $('update-bar').hidden = false;
+  $('update-go').onclick = go;
+}
+
+/* ================= AVVIO ================= */
+function bind() {
+  $('nav').addEventListener('click', (e) => { const b = e.target.closest('[data-s]'); if (b) showScreen(b.dataset.s); });
+  $('col-q').addEventListener('input', debounce(() => { colLimit = 120; renderCollection(); }, 150));
+  $('col-filters').onclick = openFilters;
+  $('col-active').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rm]');
+    if (!b) return;
+    const k = b.dataset.rm;
+    colF[k] = typeof colF[k] === 'boolean' ? false : '';
+    renderCollection();
+  });
+  $('col-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
+  $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
+  document.querySelectorAll('.col-tabs').forEach((el) => el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-t]');
+    if (!b) return;
+    if (b.dataset.t === 'collection') { if (screen !== 'collection') showScreen('collection'); return; }
+    wishTab = b.dataset.t;
+    if (screen !== 'wish') showScreen('wish'); else renderWish();
+  }));
+  bindDex();
+  $('sets-group').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (b) { setsGroup = b.dataset.g; renderSets(); } });
+  $('sets-list').addEventListener('click', (e) => {
+    if (e.target.id === 'sets-all') return openAllSets(setsGroup, (id) => openSet(setsGroup, id));
+    const b = e.target.closest('[data-set]');
+    if (b) openSet(setsGroup, b.dataset.set);
+  });
+  // Aggiungi
+  $('add-opts').addEventListener('click', (e) => {
+    if (e.target.closest('#add-opts-open')) { add.optsOpen = true; renderAddOpts(); return; }
+    if (e.target.closest('#add-opts-close')) { add.optsOpen = false; renderAddOpts(); return; }
+    const b = e.target.closest('[data-alang],[data-acond],[data-avar],[data-adest]');
+    if (!b) return;
+    if (b.dataset.alang) {
+      const was = groupOf(add.lang);
+      add.lang = b.dataset.alang;
+      setPref('addLang', add.lang);
+      if (groupOf(add.lang) !== was) { add.set = null; add.cards = null; add.cur = null; add.seq++; renderAdd(); runAddSearch(); return; }
+      if (add.set) renderAddSet();
+      if (add.cur) loadCurDetail(add.cur);
+    }
+    if (b.dataset.acond) { add.cond = b.dataset.acond; setPref('addCond', add.cond); }
+    if (b.dataset.avar) { add.vfix = b.dataset.avar; setPref('addVar', add.vfix); add.curVariant = null; if (add.cur) drawPreview(); }
+    if (b.dataset.adest !== undefined) add.dest = b.dataset.adest;
+    renderAddOpts();
+  });
+  $('add-opts').addEventListener('change', (e) => { if (e.target.id === 'add-cond-more') { add.cond = e.target.value; setPref('addCond', add.cond); renderAddOpts(); } });
+  $('add-q').addEventListener('input', runAddSearchSoon);
+  $('add-results').addEventListener('click', (e) => { const b = e.target.closest('[data-pick],[data-set]'); if (b) chooseSet(b.dataset.pick || b.dataset.set, b.dataset.num); });
+  $('add-step-num').addEventListener('click', (e) => {
+    if (e.target.id === 'add-change') return backToSets();
+    const v = e.target.closest('[data-pvar]');
+    if (v) { add.curVariant = v.dataset.pvar; drawPreview(); $('add-num').focus(); }
+  });
+  $('add-num').addEventListener('input', updatePreview);
+  $('add-num').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCurrent(); } });
+  $('add-go').onclick = addCurrent;
+  $('add-kbd').onclick = () => {
+    add.alpha = !add.alpha;
+    $('add-num').setAttribute('inputmode', add.alpha ? 'text' : 'numeric');
+    $('add-kbd').textContent = add.alpha ? '123' : 'ABC';
+    $('add-num').blur();
+    setTimeout(() => $('add-num').focus(), 30);
+  };
+  $('add-session').addEventListener('click', (e) => {
+    const u = e.target.closest('[data-undo]');
+    if (u) return undoSession(u.dataset.undo);
+    if (e.target.id === 'add-end') {
+      const tot = add.session.reduce((s, r) => s + r.n, 0);
+      add.session = [];
+      renderSession();
+      toast(`Raffica finita: ${tot} ${tot === 1 ? 'carta aggiunta' : 'carte aggiunte'}.`);
+    }
+  });
+  // Altro
+  $('place-add').onclick = async () => { await askNewPlace(); renderMore(); };
+  $('places-list').addEventListener('click', (e) => {
+    const r = e.target.closest('[data-pren]'), d = e.target.closest('[data-pdel]');
+    if (r) renamePlace(Number(r.dataset.pren));
+    if (d) deletePlace(Number(d.dataset.pdel));
+  });
+  $('binder-add').onclick = () => {
+    const list = state.binders.list;
+    const last = list.length ? Math.max(...list.map((x) => x.from)) : 0;
+    list.push({ name: `Pokédex ${list.length + 1}`, from: list.length ? Math.min(DEX_TOTAL, last + 1) : 1 });
+    saveBinders();
+  };
+  $('binders-list').addEventListener('change', (e) => {
+    const t = e.target, list = state.binders.list;
+    if (t.dataset.bname !== undefined) { const v = t.value.trim(); if (v) list[Number(t.dataset.bname)].name = v; saveBinders(); }
+    if (t.dataset.bfrom !== undefined) {
+      const v = parseInt(t.value, 10);
+      if (!(v >= 1 && v <= DEX_TOTAL)) { toast(`Scrivi un numero da 1 a ${DEX_TOTAL}.`); renderBinders(); return; }
+      list[Number(t.dataset.bfrom)].from = v; saveBinders();
+    }
+  });
+  $('binders-list').addEventListener('click', (e) => { const d = e.target.closest('[data-bdel]'); if (d) { state.binders.list.splice(Number(d.dataset.bdel), 1); saveBinders(); } });
+  $('prices-now').onclick = () => { if (!navigator.onLine) return toast('Serve la connessione.'); refreshPrices(true); };
+  $('backup-json').onclick = backupJson;
+  $('backup-csv').onclick = backupCsv;
+  $('backup-restore').onclick = () => $('backup-file').click();
+  $('backup-file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkUpdate(); refreshPrices(false); } });
+  window.addEventListener('online', () => refreshPrices(false));
+}
+
+async function init() {
+  bind();
+  await loadStateAsync();
+  renderCurrent();
+  loadIndex('x').then(() => renderCurrent()).catch(() => {});
+  if (state.items.some((i) => i.lang === 'ja')) loadIndex('ja').then(() => renderCurrent()).catch(() => {});
+  setTimeout(() => { refreshPrices(false); enrichMissing(); }, 2500);
+  checkUpdate();
+}
+init();
