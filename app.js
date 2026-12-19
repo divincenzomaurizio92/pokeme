@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1321,7 +1321,7 @@ function renderSealedForm() {
     </div>
     <div class="field"><label for="sd-place">Posizione</label><select id="sd-place">${placeOptions(sd.place)}</select></div>
     <div class="field"><label for="sd-notes">Note</label><textarea id="sd-notes" placeholder="Facoltative">${esc(sd.notes)}</textarea></div>
-    <button class="btn primary wide" id="sd-save">Aggiungi ai sigillati</button>`;
+    <button class="btn primary wide" id="sd-save">Aggiungi</button>`;
   bindPlaceSelect($('sd-place'), (v) => { sd.place = v; setPref('sealedPlace', v); });
 }
 function saveSealed() {
