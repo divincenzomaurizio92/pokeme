@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1306,6 +1306,7 @@ function renderSealedForm() {
   if (!sd.nameTouched) sd.name = sd.type ? sealedName(sd.type, sd.setId) : '';
   const s = sd.setId ? setInfo(sd.setId) : null;
   const shops = [...new Set(sealedAll().map((i) => i.shop).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  const moreSum = [sd.shop.trim(), sd.place, sd.notes.trim() ? 'note' : ''].filter(Boolean).join(' · ');
   $('add-sealed').innerHTML = `
     <div class="field"><label>Tipo</label><div class="chips">${SEALED_TYPES.map(([k, t]) => `<button class="chip${sd.type === k ? ' on' : ''}" data-stype="${k}">${t}</button>`).join('')}</div></div>
     <div class="field"><label>Lingua</label><div class="chips">${['it', 'en', 'ja'].map((l) => `<button class="chip${sd.lang === l ? ' on' : ''}" data-slang="${l}">${LANGS[l]}</button>`).join('')}</div></div>
@@ -1313,16 +1314,17 @@ function renderSealedForm() {
     <div class="field"><label for="sd-name">Nome</label><input id="sd-name" type="text" value="${esc(sd.name)}" placeholder="Si compone da solo: tipo · espansione"></div>
     <div class="row2">
       <div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-sqty="-1" aria-label="Uno in meno">−</button><b>${sd.qty}</b><button class="mini-btn" data-sqty="1" aria-label="Uno in più">+</button></div></div>
-      <div class="field"><label for="sd-paid">Prezzo pagato (a pezzo, €)</label><input id="sd-paid" type="text" inputmode="decimal" value="${esc(sd.paid)}" placeholder="Es. 49,90"></div>
-    </div>
-    <div class="row2">
-      <div class="field"><label for="sd-shop">Negozio</label><input id="sd-shop" type="text" list="sd-shops" value="${esc(sd.shop)}" placeholder="Es. Pandaroni"><datalist id="sd-shops">${shops.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
       <div class="field"><label for="sd-date">Data d'acquisto</label><input id="sd-date" type="date" value="${esc(sd.date)}"></div>
     </div>
-    <div class="field"><label for="sd-place">Posizione</label><select id="sd-place">${placeOptions(sd.place)}</select></div>
-    <div class="field"><label for="sd-notes">Note</label><textarea id="sd-notes" placeholder="Facoltative">${esc(sd.notes)}</textarea></div>
+    <div class="field"><label for="sd-paid">Prezzo pagato (a pezzo, €)</label><input id="sd-paid" type="text" inputmode="decimal" value="${esc(sd.paid)}" placeholder="Es. 49,90"></div>
+    ${sd.more ? `<div class="more-box">
+      <div class="field"><label for="sd-shop">Negozio</label><input id="sd-shop" type="text" list="sd-shops" value="${esc(sd.shop)}" placeholder="Es. Pandaroni"><datalist id="sd-shops">${shops.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
+      <div class="field"><label for="sd-place">Posizione</label><select id="sd-place">${placeOptions(sd.place)}</select></div>
+      <div class="field"><label for="sd-notes">Note</label><textarea id="sd-notes" placeholder="Facoltative">${esc(sd.notes)}</textarea></div>
+      <button class="btn ghost wide" id="sd-more">− Chiudi negozio, posizione e note</button>
+    </div>` : `<button class="btn ghost wide more-btn" id="sd-more"><b>+</b> Negozio, posizione e note${moreSum ? `<span>${esc(moreSum)}</span>` : ''}</button>`}
     <button class="btn primary wide" id="sd-save">Aggiungi</button>`;
-  bindPlaceSelect($('sd-place'), (v) => { sd.place = v; setPref('sealedPlace', v); });
+  if (sd.more) bindPlaceSelect($('sd-place'), (v) => { sd.place = v; setPref('sealedPlace', v); });
 }
 function saveSealed() {
   if (!sd.type) return toast('Scegli il tipo di prodotto.');
@@ -1361,6 +1363,7 @@ function bindSealedAdd() {
     else if (l) { if (groupOf(l.dataset.slang) !== groupOf(sd.lang)) { sd.setId = ''; sd.setChosen = false; } sd.lang = l.dataset.slang; setPref('sealedLang', sd.lang); renderSealedForm(); }
     else if (q) { sd.qty = Math.max(1, sd.qty + Number(q.dataset.sqty)); renderSealedForm(); }
     else if (e.target.closest('#sd-set')) pickSealedSet(sd.lang, (id) => { sd.setId = id; sd.setChosen = true; renderSealedForm(); });
+    else if (e.target.closest('#sd-more')) { sd.more = !sd.more; renderSealedForm(); if (sd.more) $('sd-shop').focus(); }
     else if (e.target.id === 'sd-save') saveSealed();
   });
   box.addEventListener('input', (e) => {
