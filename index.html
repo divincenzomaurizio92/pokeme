@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PokeME">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.webmanifest?v=4">
-<link rel="icon" href="icons/icon.svg?v=4" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon-180.png?v=4">
+<link rel="manifest" href="manifest.webmanifest?v=5">
+<link rel="icon" href="icons/icon.svg?v=5" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=5">
 <link rel="preconnect" href="https://api.tcgdex.net">
 <link rel="preconnect" href="https://assets.tcgdex.net">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <div class="save-warning" id="save-warning" role="alert" hidden>Le ultime modifiche non sono salvate sul telefono. Scarica un backup da Altro.</div>
@@ -22,7 +22,7 @@
 
 <header class="top">
   <div class="top-row">
-    <img class="top-logo" src="icons/icon.svg?v=4" alt="" width="30" height="30">
+    <img class="top-logo" src="icons/icon.svg?v=5" alt="" width="30" height="30">
     <div class="top-title">
       <h1>PokeME</h1>
       <p id="top-sub">Collezione di casa</p>
@@ -35,6 +35,7 @@
   <!-- ============ COLLEZIONE ============ -->
   <section class="screen" id="screen-collection">
     <div class="seg col-tabs"><button data-t="collection">Collezione</button><button data-t="wish">Desideri</button><button data-t="trade">Da scambiare</button></div>
+    <div class="seg small-seg" id="col-kind"><button data-k="cards">Carte</button><button data-k="sealed">Sigillati</button></div>
     <div class="totals" id="totals"></div>
     <div class="searchbar">
       <input id="col-q" type="search" placeholder="Cerca nella collezione" autocomplete="off" aria-label="Cerca nella collezione">
@@ -57,6 +58,8 @@
 
   <!-- ============ AGGIUNGI ============ -->
   <section class="screen" id="screen-add" hidden>
+    <div class="seg small-seg" id="add-kind"><button data-k="cards" class="on">Carte</button><button data-k="sealed">Sigillati</button></div>
+    <div id="add-sealed" hidden></div>
     <div class="add-opts" id="add-opts"></div>
     <div id="add-step-set">
       <div class="searchbar">
@@ -142,9 +145,9 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/supabase.min.js?v=4"></script>
-<script src="pokedex.js?v=4"></script>
-<script src="app.js?v=4"></script>
-<script src="cloud.js?v=4"></script>
+<script src="vendor/supabase.min.js?v=5"></script>
+<script src="pokedex.js?v=5"></script>
+<script src="app.js?v=5"></script>
+<script src="cloud.js?v=5"></script>
 </body>
 </html>

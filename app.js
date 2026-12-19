@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 4;
+const APP_VERSION = 5;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -29,6 +29,10 @@ const RARITY_IT = {
 const catLabel = (c) => (c ? CATEGORY_IT[String(c).toLowerCase()] || c : '');
 const rarLabel = (r) => { if (!r) return ''; const v = RARITY_IT[String(r).toLowerCase()] || r; return v.charAt(0).toUpperCase() + v.slice(1); };
 const PLACE_KINDS = ['Raccoglitore', 'Scatola', 'Mazzo'];
+/* Prodotti sigillati: sempre chiusi, inseriti a mano. */
+const SEALED_TYPES = [['box', 'Booster box / display'], ['etb', 'ETB'], ['pack', 'Bustina'], ['blister', 'Blister'], ['tin', 'Tin / mini tin'], ['premium', 'Collezione premium o speciale']];
+const SEALED_LABEL = Object.fromEntries(SEALED_TYPES);
+const isSealed = (i) => i && i.kind === 'sealed';
 
 /* ================= UTILITÀ ================= */
 const $ = (id) => document.getElementById(id);
@@ -329,7 +333,7 @@ function itemValue(it) { const u = unitValue(it); return u == null ? null : u * 
 let pricesBusy = false;
 async function refreshPrices(force) {
   if (pricesBusy || !navigator.onLine) return;
-  const keys = [...new Set(state.items.map((i) => (i.lang === 'ja' ? 'ja|' : 'en|') + i.card))];
+  const keys = [...new Set(state.items.filter((i) => !isSealed(i)).map((i) => (i.lang === 'ja' ? 'ja|' : 'en|') + i.card))];
   const todo = keys.filter((k) => { const p = prices[k.slice(3)]; return force || !p || Date.now() - p.at > DAY; });
   if (!todo.length) return;
   pricesBusy = true;
@@ -346,15 +350,16 @@ async function refreshPrices(force) {
   if (force) toast('Prezzi aggiornati.');
 }
 function priceSoon(it) {
-  if (prices[it.card] || !navigator.onLine) return;
+  if (isSealed(it) || prices[it.card] || !navigator.onLine) return;
   const l = it.lang === 'ja' ? 'ja' : 'en';
   api(`${l}/cards/${encodeURIComponent(it.card)}`).then((d) => { storePrice(it.card, d && d.pricing); renderTotals(); }).catch(() => {});
 }
 
 /* ================= COLLEZIONE: OPERAZIONI ================= */
 const itemKey = (i) => [i.card, i.lang, i.variant, i.cond, i.place || '', i.list || ''].join('|');
-const owned = () => state.items.filter((i) => !i.list);
-function ownedOf(cardId) { return state.items.filter((i) => !i.list && i.card === cardId); }
+const owned = () => state.items.filter((i) => !i.list && !isSealed(i));
+const sealedAll = () => state.items.filter(isSealed);
+function ownedOf(cardId) { return owned().filter((i) => i.card === cardId); }
 function haveText(cardId) {
   const o = ownedOf(cardId);
   if (!o.length) return '';
@@ -387,7 +392,7 @@ function addCard(card, o) {
 /* Numero di Pokédex di una carta: solo se raffigura un solo Pokémon (le carte con due Pokémon non contano). */
 function dexNumber(list) { return Array.isArray(list) && list.length === 1 ? Number(list[0]) || 0 : 0; }
 /* Completa rarità, tipo, immagine e numero di Pokédex quando arrivano i dettagli della carta. */
-const needsEnrich = (it) => !it.rarity || !it.category || !it.img || it.dex === undefined;
+const needsEnrich = (it) => !isSealed(it) && (!it.rarity || !it.category || !it.img || it.dex === undefined);
 async function enrich(it) {
   if (!needsEnrich(it)) return;
   try {
@@ -419,7 +424,7 @@ function mergeDupes() {
   const seen = new Map();
   let changed = false;
   for (const it of [...state.items]) {
-    if (it.list) continue;
+    if (it.list || isSealed(it)) continue;
     const k = itemKey(it);
     const first = seen.get(k);
     if (!first) { seen.set(k, it); continue; }
@@ -530,7 +535,7 @@ function showScreen(name) {
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.s === navName));
   window.scrollTo(0, 0);
   renderCurrent();
-  if (name === 'add') setTimeout(() => (add.set ? $('add-num') : $('add-q')).focus(), 60);
+  if (name === 'add' && addKind === 'cards') setTimeout(() => (add.set ? $('add-num') : $('add-q')).focus(), 60);
 }
 function renderCurrent() {
   renderTotals();
@@ -550,13 +555,21 @@ function renderTotals() {
   const cards = own.reduce((s, i) => s + (i.qty || 1), 0);
   let value = 0, priced = 0;
   for (const it of own) { const v = itemValue(it); if (v != null) { value += v; priced++; } }
+  const sealed = sealedAll();
+  const sealedN = sealed.reduce((s, i) => s + (i.qty || 1), 0);
+  let sealedV = 0;
+  for (const it of sealed) sealedV += sealedValue(it) || 0;
+  const total = value + sealedV;
   const sets = new Set(own.map((i) => i.setId)).size;
-  $('top-sub').textContent = cards ? `${numFmt.format(cards)} carte · ${money(value)}` : 'Collezione di casa';
+  $('top-sub').textContent = cards || sealedN ? [cards ? `${numFmt.format(cards)} ${cards === 1 ? 'carta' : 'carte'}` : '', sealedN ? `${numFmt.format(sealedN)} ${sealedN === 1 ? 'sigillato' : 'sigillati'}` : '', money(total)].filter(Boolean).join(' · ') : 'Collezione di casa';
   if (screen === 'collection') {
-    $('totals').innerHTML = own.length ? `
-      <div class="tot main"><b>${money(value)}</b><span>${priced < own.length ? `valore (${numFmt.format(priced)} su ${numFmt.format(own.length)} schede)` : 'valore Cardmarket'}</span></div>
+    const label = sealedN
+      ? `carte ${money(value)} · sigillati ${money(sealedV)}`
+      : priced < own.length ? `valore (${numFmt.format(priced)} su ${numFmt.format(own.length)} schede)` : 'valore Cardmarket';
+    $('totals').innerHTML = own.length || sealedN ? `
+      <div class="tot main"><b>${money(total)}</b><span>${label}</span></div>
       <div class="tot"><b>${numFmt.format(cards)}</b><span>carte</span></div>
-      <div class="tot"><b>${numFmt.format(sets)}</b><span>espansioni</span></div>` : '';
+      <div class="tot"><b>${numFmt.format(sealedN ? sealedN : sets)}</b><span>${sealedN ? 'sigillati' : 'espansioni'}</span></div>` : '';
   }
 }
 
@@ -601,6 +614,9 @@ function tileHtml(it, extra) {
 }
 let colObserver = null;
 function renderCollection() {
+  document.querySelectorAll('#col-kind button').forEach((b) => b.classList.toggle('on', b.dataset.k === colKind));
+  $('col-q').placeholder = colKind === 'sealed' ? 'Cerca tra i sigillati' : 'Cerca nella collezione';
+  if (colKind === 'sealed') return renderSealedList();
   const list = colList();
   const total = owned().length;
   const shown = list.slice(0, colLimit);
@@ -640,6 +656,7 @@ function renderCollection() {
   }
 }
 function openFilters() {
+  if (colKind === 'sealed') return openSealedFilters();
   const own = owned();
   const uniq = (f) => [...new Set(own.map(f).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
   const sets = [...new Set(own.map((i) => i.setId))].map((id) => setInfo(id) || { id, name: id, order: -1 }).sort((a, b) => b.order - a.order);
@@ -682,6 +699,7 @@ function openFilters() {
 function openItem(id) {
   const it = state.items.find((x) => x.id === id);
   if (!it) return;
+  if (isSealed(it)) return openSealed(it);
   let detail = null;
   const L = openLayer('', { onClose: () => { mergeDupes(); renderCurrent(); } });
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
@@ -749,13 +767,13 @@ function openItem(id) {
   L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'i-notes') { it.notes = e.target.value; touch(); } }, 400));
 }
 async function removeItem(it, ask) {
-  if (ask && !window.confirm(`Eliminare ${it.name} (${setNameOf(it)} ${it.n}) dalla collezione?`)) return;
+  if (ask && !window.confirm(isSealed(it) ? `Eliminare ${it.name} dai sigillati?` : `Eliminare ${it.name} (${setNameOf(it)} ${it.n}) dalla collezione?`)) return;
   const pos = state.items.indexOf(it);
   if (pos < 0) return;
   state.items.splice(pos, 1);
   saveState();
   await closeLayer();
-  toast(it.list ? 'Tolta dai desideri.' : 'Carta eliminata.', { label: 'Annulla', run: () => { state.items.splice(Math.min(pos, state.items.length), 0, it); saveState(); renderCurrent(); } });
+  toast(it.list ? 'Tolta dai desideri.' : isSealed(it) ? 'Sigillato eliminato.' : 'Carta eliminata.', { label: 'Annulla', run: () => { state.items.splice(Math.min(pos, state.items.length), 0, it); saveState(); renderCurrent(); } });
 }
 
 /* ================= ESPANSIONI E COMPLETAMENTO ================= */
@@ -932,6 +950,8 @@ function renderAddOpts() {
   bindPlaceSelect($('add-place'), (v) => { add.place = v; setPref('addPlace', v); });
 }
 function renderAdd() {
+  renderAddKind();
+  if (addKind === 'sealed') return;
   renderAddOpts();
   $('add-step-set').hidden = !!add.set;
   $('add-step-num').hidden = !add.set;
@@ -1158,6 +1178,268 @@ function renderWish() {
     : '<b>Niente da scambiare</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
 }
 
+/* ================= SIGILLATI =================
+   Una scheda per acquisto. Stesso prodotto, stesso negozio e stesso prezzo: sale la quantità.
+   Valore: quello scritto a mano; se manca conta il prezzo pagato. */
+let colKind = pref('colKind', 'cards');
+let sF = { type: '', set: '', lang: '', place: '', shop: '', sort: 'recent' };
+const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const dateIt = (s) => { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}/${m}/${y}`; };
+function sealedUnit(it) { return it.value != null ? it.value : it.paid != null ? it.paid : null; }
+function sealedValue(it) { const u = sealedUnit(it); return u == null ? null : u * (it.qty || 1); }
+function sealedName(type, setId) {
+  const s = setId ? setInfo(setId) : null;
+  return [SEALED_LABEL[type] || 'Sigillato', s ? s.name : ''].filter(Boolean).join(' · ');
+}
+function parseMoney(raw) {
+  const t = String(raw || '').trim().replace(/[€\s]/g, '').replace(',', '.');
+  if (t === '') return null;
+  const v = Number(t);
+  return isNaN(v) || v < 0 ? NaN : Math.round(v * 100) / 100;
+}
+const moneyInput = (v) => (v != null ? String(v).replace('.', ',') : '');
+function sealedLogo(it, cls) {
+  const s = it.setId ? setInfo(it.setId) : null;
+  return `<div class="${cls} sealed-box">${s && s.logo ? `<img src="${esc(asset(s.logo))}" alt="" loading="lazy" data-fb="1">` : ''}<span class="sealed-type">${esc(SEALED_LABEL[it.type] || 'Sigillato')}</span></div>`;
+}
+function sealedTileHtml(it) {
+  const v = sealedValue(it);
+  return `<button class="tile" data-item="${esc(it.id)}">
+    ${sealedLogo(it, 'img')}
+    ${(it.qty || 1) > 1 ? `<span class="qty">×${it.qty}</span>` : ''}
+    ${it.lang !== 'it' ? `<span class="flag">${LANG_SHORT[it.lang]}</span>` : ''}
+    <div class="cap"><b>${esc(it.name)}</b><span>${esc(SEALED_LABEL[it.type] || '')}</span><span>${v != null ? money(v) + (it.value == null ? ' <i class="paidmark">pagato</i>' : '') : '&nbsp;'}</span></div>
+  </button>`;
+}
+function sealedList() {
+  const words = $('col-q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const list = sealedAll().filter((it) => {
+    if (sF.type && it.type !== sF.type) return false;
+    if (sF.set && (it.setId || '-') !== sF.set) return false;
+    if (sF.lang && it.lang !== sF.lang) return false;
+    if (sF.place && (it.place || '-') !== sF.place) return false;
+    if (sF.shop && (it.shop || '-') !== sF.shop) return false;
+    const hay = `${it.name} ${SEALED_LABEL[it.type] || ''} ${it.setId ? setNameOf(it) : ''} ${it.shop || ''} ${it.place || ''} ${LANGS[it.lang]} ${it.notes || ''}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  if (sF.sort === 'value') list.sort((a, b) => (sealedValue(b) || 0) - (sealedValue(a) || 0));
+  else if (sF.sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  else if (sF.sort === 'date') list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  else list.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  return list;
+}
+function renderSealedList() {
+  const list = sealedList();
+  $('col-grid').innerHTML = list.map(sealedTileHtml).join('');
+  $('col-more').innerHTML = '';
+  if (colObserver) colObserver.disconnect();
+  const empty = $('col-empty');
+  const q = $('col-q').value.trim();
+  empty.hidden = list.length > 0;
+  empty.innerHTML = !sealedAll().length
+    ? '<b>Nessun sigillato ancora</b>Tocca «Aggiungi» in basso e scegli «Sigillati».'
+    : q ? `<b>Nessun sigillato corrisponde a «${esc(q)}»</b>` : '<b>Nessun sigillato con questi filtri</b>';
+  const act = [];
+  if (sF.type) act.push(['type', SEALED_LABEL[sF.type]]);
+  if (sF.set) act.push(['set', sF.set === '-' ? 'Nessuna espansione' : (setInfo(sF.set) || {}).name || sF.set]);
+  if (sF.lang) act.push(['lang', LANGS[sF.lang]]);
+  if (sF.place) act.push(['place', sF.place === '-' ? 'Senza posizione' : sF.place]);
+  if (sF.shop) act.push(['shop', sF.shop === '-' ? 'Senza negozio' : sF.shop]);
+  $('col-active').innerHTML = act.map(([k, l]) => `<button class="chip" data-rm="${k}">${esc(l)} ×</button>`).join('');
+  $('col-filters-n').hidden = !act.length;
+  $('col-filters-n').textContent = act.length;
+}
+function openSealedFilters() {
+  const all = sealedAll();
+  const uniq = (f) => [...new Set(all.map(f).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  const chipRow = (key, values, labels) => `<div class="chips">${values.map((v, i) => `<button class="chip${sF[key] === v ? ' on' : ''}" data-f="${key}" data-v="${esc(v)}">${esc(labels ? labels[i] : v)}</button>`).join('')}</div>`;
+  const types = SEALED_TYPES.filter(([k]) => all.some((i) => i.type === k));
+  const sets = [...new Set(all.map((i) => i.setId || '-'))];
+  const places = uniq((i) => i.place), shops = uniq((i) => i.shop);
+  const L = openLayer('', { onClose: () => renderCollection() });
+  const draw = () => {
+    L.sheet.innerHTML = `${sheetHead('Filtri dei sigillati')}
+      <div class="field"><label>Ordina per</label>${chipRow('sort', ['recent', 'value', 'date', 'name'], ['Ultimi aggiunti', 'Valore', 'Data d\'acquisto', 'Nome'])}</div>
+      ${types.length ? `<div class="field"><label>Tipo</label>${chipRow('type', types.map((t) => t[0]), types.map((t) => t[1]))}</div>` : ''}
+      <div class="field"><label>Lingua</label>${chipRow('lang', ['it', 'en', 'ja'], ['Italiano', 'Inglese', 'Giapponese'])}</div>
+      <div class="field"><label for="sf-set">Espansione</label><select id="sf-set"><option value="">Tutte</option>${sets.map((id) => `<option value="${esc(id)}"${sF.set === id ? ' selected' : ''}>${esc(id === '-' ? 'Nessuna / più espansioni' : (setInfo(id) || {}).name || id)}</option>`).join('')}</select></div>
+      <div class="field"><label>Posizione</label>${chipRow('place', [...places, '-'], [...places, 'Senza posizione'])}</div>
+      ${shops.length ? `<div class="field"><label>Negozio</label>${chipRow('shop', [...shops, '-'], [...shops, 'Senza negozio'])}</div>` : ''}
+      <div class="sheet-actions"><button class="btn ghost" id="sf-reset">Azzera i filtri</button><button class="btn primary" data-close>Mostra</button></div>`;
+  };
+  draw();
+  L.sheet.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-f]');
+    if (b) { const k = b.dataset.f, v = b.dataset.v; sF[k] = k === 'sort' ? v : (sF[k] === v ? '' : v); draw(); }
+    else if (e.target.id === 'sf-reset') { sF = { type: '', set: '', lang: '', place: '', shop: '', sort: sF.sort }; draw(); }
+  });
+  L.sheet.addEventListener('change', (e) => { if (e.target.id === 'sf-set') sF.set = e.target.value; });
+}
+/* Scelta dell'espansione per un sigillato, con «Nessuna / più espansioni». */
+async function pickSealedSet(lang, onPick) {
+  const group = groupOf(lang);
+  const L = openLayer(`${sheetHead('Espansione del prodotto')}<button class="btn ghost wide" id="ps-none" style="margin:0 0 10px">Nessuna / più espansioni</button><div class="searchbar"><input id="ps-q" type="search" placeholder="Cerca un'espansione" autocomplete="off"></div><div class="list" id="ps-list"><p class="loading">Carico…</p></div>`, { full: true });
+  try { await loadIndex(group); } catch (e) { L.sheet.querySelector('#ps-list').innerHTML = '<p class="empty">Serve la connessione.</p>'; return; }
+  const draw = () => { L.sheet.querySelector('#ps-list').innerHTML = allSetsHtml(group, L.sheet.querySelector('#ps-q').value); };
+  draw();
+  L.sheet.querySelector('#ps-q').addEventListener('input', debounce(draw, 150));
+  L.sheet.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-set]');
+    if (!b && e.target.id !== 'ps-none') return;
+    await closeLayer();
+    onPick(b ? b.dataset.set : '');
+  });
+}
+/* Modulo di inserimento in Aggiungi → Sigillati. */
+let addKind = 'cards';
+const sd = { type: '', setId: '', lang: pref('sealedLang', 'it'), name: '', nameTouched: false, qty: 1, paid: '', shop: pref('sealedShop', ''), date: '', place: pref('sealedPlace', ''), notes: '' };
+function renderAddKind() {
+  document.querySelectorAll('#add-kind button').forEach((b) => b.classList.toggle('on', b.dataset.k === addKind));
+  const sealed = addKind === 'sealed';
+  for (const id of ['add-opts', 'add-step-set', 'add-step-num', 'add-session']) $(id).classList.toggle('kind-off', sealed);
+  $('add-sealed').hidden = !sealed;
+  if (sealed) renderSealedForm();
+}
+function renderSealedForm() {
+  if (!sd.date) sd.date = localDate();
+  if (sd.place && !state.places.includes(sd.place)) sd.place = '';
+  if (!sd.nameTouched) sd.name = sd.type ? sealedName(sd.type, sd.setId) : '';
+  const s = sd.setId ? setInfo(sd.setId) : null;
+  const shops = [...new Set(sealedAll().map((i) => i.shop).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  $('add-sealed').innerHTML = `
+    <div class="field"><label>Tipo</label><div class="chips">${SEALED_TYPES.map(([k, t]) => `<button class="chip${sd.type === k ? ' on' : ''}" data-stype="${k}">${t}</button>`).join('')}</div></div>
+    <div class="field"><label>Lingua</label><div class="chips">${['it', 'en', 'ja'].map((l) => `<button class="chip${sd.lang === l ? ' on' : ''}" data-slang="${l}">${LANGS[l]}</button>`).join('')}</div></div>
+    <div class="field"><label>Espansione</label><button class="add-set pick" id="sd-set">${s && s.logo ? `<img src="${esc(asset(s.logo))}" alt="">` : ''}<span class="t"><b>${esc(s ? s.name : sd.setId === '' && sd.setChosen ? 'Nessuna / più espansioni' : 'Scegli l\'espansione')}</b>${s ? `<span>${esc(s.serieName || '')}</span>` : ''}</span><b class="chg">Cambia</b></button></div>
+    <div class="field"><label for="sd-name">Nome</label><input id="sd-name" type="text" value="${esc(sd.name)}" placeholder="Si compone da solo: tipo · espansione"></div>
+    <div class="row2">
+      <div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-sqty="-1" aria-label="Uno in meno">−</button><b>${sd.qty}</b><button class="mini-btn" data-sqty="1" aria-label="Uno in più">+</button></div></div>
+      <div class="field"><label for="sd-paid">Prezzo pagato (a pezzo, €)</label><input id="sd-paid" type="text" inputmode="decimal" value="${esc(sd.paid)}" placeholder="Es. 49,90"></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label for="sd-shop">Negozio</label><input id="sd-shop" type="text" list="sd-shops" value="${esc(sd.shop)}" placeholder="Es. Pandaroni"><datalist id="sd-shops">${shops.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
+      <div class="field"><label for="sd-date">Data d'acquisto</label><input id="sd-date" type="date" value="${esc(sd.date)}"></div>
+    </div>
+    <div class="field"><label for="sd-place">Posizione</label><select id="sd-place">${placeOptions(sd.place)}</select></div>
+    <div class="field"><label for="sd-notes">Note</label><textarea id="sd-notes" placeholder="Facoltative">${esc(sd.notes)}</textarea></div>
+    <button class="btn primary wide" id="sd-save">Aggiungi ai sigillati</button>`;
+  bindPlaceSelect($('sd-place'), (v) => { sd.place = v; setPref('sealedPlace', v); });
+}
+function saveSealed() {
+  if (!sd.type) return toast('Scegli il tipo di prodotto.');
+  const paid = parseMoney(sd.paid);
+  if (Number.isNaN(paid)) return toast('Scrivi un prezzo, per esempio 49,90.');
+  const name = (sd.name || '').trim() || sealedName(sd.type, sd.setId);
+  const shop = (sd.shop || '').trim().replace(/\s+/g, ' ');
+  const key = (i) => [i.type, i.setId || '', i.lang, i.name, i.shop || '', i.paid == null ? '' : i.paid, i.place || ''].join('|');
+  const now = Date.now();
+  const draft = { type: sd.type, setId: sd.setId || '', lang: sd.lang, name, shop, paid, place: sd.place || '' };
+  const ex = sealedAll().find((i) => key(i) === key(draft));
+  let it;
+  if (ex) { ex.qty = (ex.qty || 1) + sd.qty; ex.updatedAt = now; it = ex; }
+  else {
+    it = { id: uid(), kind: 'sealed', ...draft, qty: sd.qty, value: null, valueAt: 0, date: sd.date || localDate(), notes: (sd.notes || '').trim(), list: '', addedAt: now, updatedAt: now };
+    state.items.unshift(it);
+  }
+  saveState();
+  setPref('sealedShop', shop);
+  const added = sd.qty;
+  toast(`${ex ? 'Quantità aumentata' : 'Aggiunto'}: ${name}${added > 1 ? ' ×' + added : ''}.`, { label: 'Annulla', run: () => {
+    if (ex) { ex.qty = Math.max(1, ex.qty - added); ex.updatedAt = Date.now(); }
+    else { const p = state.items.indexOf(it); if (p >= 0) state.items.splice(p, 1); }
+    saveState(); renderCurrent();
+  } });
+  sd.qty = 1; sd.notes = '';
+  renderSealedForm();
+  renderTotals();
+}
+function bindSealedAdd() {
+  $('add-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b) { addKind = b.dataset.k; renderAddKind(); if (addKind === 'cards') renderAdd(); } });
+  const box = $('add-sealed');
+  box.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-stype]'), l = e.target.closest('[data-slang]'), q = e.target.closest('[data-sqty]');
+    if (t) { sd.type = t.dataset.stype; renderSealedForm(); }
+    else if (l) { if (groupOf(l.dataset.slang) !== groupOf(sd.lang)) { sd.setId = ''; sd.setChosen = false; } sd.lang = l.dataset.slang; setPref('sealedLang', sd.lang); renderSealedForm(); }
+    else if (q) { sd.qty = Math.max(1, sd.qty + Number(q.dataset.sqty)); renderSealedForm(); }
+    else if (e.target.closest('#sd-set')) pickSealedSet(sd.lang, (id) => { sd.setId = id; sd.setChosen = true; renderSealedForm(); });
+    else if (e.target.id === 'sd-save') saveSealed();
+  });
+  box.addEventListener('input', (e) => {
+    const id = e.target.id;
+    if (id === 'sd-name') { sd.name = e.target.value; sd.nameTouched = e.target.value.trim() !== ''; }
+    if (id === 'sd-paid') sd.paid = e.target.value;
+    if (id === 'sd-shop') sd.shop = e.target.value;
+    if (id === 'sd-date') sd.date = e.target.value;
+    if (id === 'sd-notes') sd.notes = e.target.value;
+  });
+}
+/* Scheda di un sigillato. */
+function openSealed(it) {
+  const L = openLayer('', { onClose: () => renderCurrent() });
+  const touch = () => { it.updatedAt = Date.now(); saveState(); };
+  const draw = () => {
+    if (!state.items.includes(it)) return;
+    const s = it.setId ? setInfo(it.setId) : null;
+    const unit = sealedUnit(it);
+    const gain = it.value != null && it.paid != null ? (it.value - it.paid) * (it.qty || 1) : null;
+    const pct = gain != null && it.paid ? Math.round(((it.value - it.paid) / it.paid) * 100) : null;
+    L.sheet.innerHTML = `${sheetHead(it.name)}
+      <div class="big-card">
+        ${sealedLogo(it, 'cimg')}
+        <div class="t">
+          <b>${esc(it.name)}</b>
+          <div class="m">${esc(SEALED_LABEL[it.type] || '')} · ${esc(LANGS[it.lang])}</div>
+          <div class="m">${esc(s ? s.name : 'Nessuna / più espansioni')}</div>
+          <div class="m" style="margin-top:8px">Valore${(it.qty || 1) > 1 ? ' a pezzo' : ''}<br><span class="price">${money(unit)}</span>${it.value == null ? '<br><span class="paidmark">è il prezzo pagato: scrivete il valore attuale</span>' : it.valueAt ? `<br>aggiornato il ${new Date(it.valueAt).toLocaleDateString('it-IT')}` : ''}</div>
+          ${gain != null ? `<div class="m gain ${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}${pct != null ? ` (${pct >= 0 ? '+' : ''}${pct}%)` : ''}</div>` : ''}
+        </div>
+      </div>
+      <div class="field"><label>Tipo</label><div class="chips">${SEALED_TYPES.map(([k, t]) => `<button class="chip${it.type === k ? ' on' : ''}" data-stype="${k}">${t}</button>`).join('')}</div></div>
+      <div class="field"><label>Lingua</label><div class="chips">${['it', 'en', 'ja'].map((l) => `<button class="chip${it.lang === l ? ' on' : ''}" data-slang="${l}">${LANGS[l]}</button>`).join('')}</div></div>
+      <div class="field"><label>Espansione</label><button class="add-set pick" id="so-set">${s && s.logo ? `<img src="${esc(asset(s.logo))}" alt="">` : ''}<span class="t"><b>${esc(s ? s.name : 'Nessuna / più espansioni')}</b></span><b class="chg">Cambia</b></button></div>
+      <div class="field"><label for="so-name">Nome</label><input id="so-name" type="text" value="${esc(it.name)}"></div>
+      <div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-sqty="-1" aria-label="Uno in meno">−</button><b>${it.qty || 1}</b><button class="mini-btn" data-sqty="1" aria-label="Uno in più">+</button></div></div>
+      <div class="row2">
+        <div class="field"><label for="so-paid">Prezzo pagato (a pezzo, €)</label><input id="so-paid" type="text" inputmode="decimal" value="${esc(moneyInput(it.paid))}" placeholder="Facoltativo"></div>
+        <div class="field"><label for="so-value">Valore attuale (a pezzo, €)</label><input id="so-value" type="text" inputmode="decimal" value="${esc(moneyInput(it.value))}" placeholder="Es. 65"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label for="so-shop">Negozio</label><input id="so-shop" type="text" value="${esc(it.shop || '')}"></div>
+        <div class="field"><label for="so-date">Data d'acquisto</label><input id="so-date" type="date" value="${esc(it.date || '')}"></div>
+      </div>
+      <div class="field"><label for="so-place">Posizione</label><select id="so-place">${placeOptions(it.place)}</select></div>
+      <div class="field"><label for="so-notes">Note</label><textarea id="so-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>
+      <div class="sheet-actions"><button class="btn danger" data-sdel>Elimina</button><button class="btn primary" data-close>Fatto</button></div>`;
+    bindPlaceSelect(L.sheet.querySelector('#so-place'), (v) => { it.place = v; touch(); draw(); });
+  };
+  L.refresh = draw;
+  draw();
+  L.sheet.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-stype]'), l = e.target.closest('[data-slang]'), q = e.target.closest('[data-sqty]');
+    const autoName = it.name === sealedName(it.type, it.setId);
+    if (t) { it.type = t.dataset.stype; if (autoName) it.name = sealedName(it.type, it.setId); touch(); draw(); }
+    else if (l) { it.lang = l.dataset.slang; touch(); draw(); }
+    else if (q) {
+      const n = (it.qty || 1) + Number(q.dataset.sqty);
+      if (n < 1) return removeItem(it, true);
+      it.qty = n; touch(); draw();
+    } else if (e.target.closest('#so-set')) pickSealedSet(it.lang, (id) => { it.setId = id; if (autoName) it.name = sealedName(it.type, id); touch(); draw(); });
+    else if (e.target.closest('[data-sdel]')) removeItem(it, true);
+  });
+  L.sheet.addEventListener('change', (e) => {
+    const id = e.target.id, v = e.target.value;
+    if (id === 'so-paid' || id === 'so-value') {
+      const m = parseMoney(v);
+      if (Number.isNaN(m)) { toast('Scrivi un prezzo, per esempio 49,90.'); return; }
+      if (id === 'so-paid') it.paid = m; else { it.value = m; it.valueAt = m == null ? 0 : Date.now(); }
+      touch(); draw();
+    }
+    if (id === 'so-name') { it.name = v.trim() || sealedName(it.type, it.setId); touch(); draw(); }
+    if (id === 'so-shop') { it.shop = v.trim().replace(/\s+/g, ' '); touch(); }
+    if (id === 'so-date') { it.date = v; touch(); }
+  });
+  L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'so-notes') { it.notes = e.target.value; touch(); } }, 400));
+}
+
 /* ================= POKÉDEX =================
    Una carta per Pokémon. La carta «del Pokédex» la scegliete voi; finché non la scegliete vale la prima aggiunta.
    Per i Pokémon che mancano si mostra in grigio una carta del catalogo, sempre la stessa. */
@@ -1280,7 +1562,7 @@ function renderDex() {
     dexObserver = new IntersectionObserver((en) => { if (en.some((e) => e.isIntersecting)) { dexLimit += 150; renderDex(); } }, { rootMargin: '600px' });
     dexObserver.observe(more);
   }
-  if (state.items.some((i) => i.dex === undefined && !enrichTried.has(i.id))) enrichMissing();
+  if (state.items.some((i) => !isSealed(i) && i.dex === undefined && !enrichTried.has(i.id))) enrichMissing();
 }
 /* Scheda di un Pokémon: la carta del Pokédex, le altre vostre carte e tutte quelle esistenti. */
 function openDex(n) {
@@ -1397,9 +1679,12 @@ function backupJson() {
 function backupCsv() {
   const cell = (v) => { const s = v == null ? '' : String(v); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const num = (n) => (n == null ? '' : String(Math.round(n * 100) / 100).replace('.', ','));
-  const head = ['Nome', 'Espansione', 'Numero', 'Lingua', 'Variante', 'Condizione', 'Quantità', 'Posizione', 'Rarità', 'Prezzo pagato', 'Valore a copia', 'Valore totale', 'Lista', 'Da scambiare', 'Note'];
-  const rows = state.items.map((it) => [it.name, setNameOf(it), it.n, LANGS[it.lang], VARIANTS[it.variant] || it.variant, it.cond, it.list ? '' : it.qty || 1, it.place, rarLabel(it.rarity),
-    num(it.paid), num(unitValue(it)), it.list ? '' : num(itemValue(it)), it.list === 'wish' ? 'Desideri' : 'Collezione', it.trade ? 'sì' : '', it.notes]);
+  const head = ['Tipo', 'Nome', 'Espansione', 'Numero', 'Lingua', 'Variante', 'Condizione', 'Quantità', 'Posizione', 'Rarità', 'Prezzo pagato', 'Valore a copia', 'Valore totale', 'Lista', 'Da scambiare', 'Negozio', 'Data acquisto', 'Note'];
+  const rows = state.items.map((it) => (isSealed(it)
+    ? ['Sigillato · ' + (SEALED_LABEL[it.type] || ''), it.name, it.setId ? setNameOf(it) : '', '', LANGS[it.lang], '', '', it.qty || 1, it.place, '',
+      num(it.paid), num(sealedUnit(it)), num(sealedValue(it)), 'Collezione', '', it.shop, dateIt(it.date), it.notes]
+    : ['Carta', it.name, setNameOf(it), it.n, LANGS[it.lang], VARIANTS[it.variant] || it.variant, it.cond, it.list ? '' : it.qty || 1, it.place, rarLabel(it.rarity),
+      num(it.paid), num(unitValue(it)), it.list ? '' : num(itemValue(it)), it.list === 'wish' ? 'Desideri' : 'Collezione', it.trade ? 'sì' : '', '', '', it.notes]));
   download(`PokeME ${today()}.csv`, '\ufeff' + [head, ...rows].map((r) => r.map(cell).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
 async function restoreBackup(file) {
@@ -1410,7 +1695,7 @@ async function restoreBackup(file) {
   const byId = new Map(state.items.map((i) => [i.id, i]));
   let added = 0, updated = 0;
   for (const it of data.items) {
-    if (!it || !it.id || !it.card) continue;
+    if (!it || !it.id || (!it.card && !isSealed(it))) continue;
     const ex = byId.get(it.id);
     if (!ex) { state.items.push(it); added++; } else if ((it.updatedAt || 0) > (ex.updatedAt || 0)) { Object.assign(ex, it); updated++; }
   }
@@ -1447,10 +1732,13 @@ function bind() {
     const b = e.target.closest('[data-rm]');
     if (!b) return;
     const k = b.dataset.rm;
-    colF[k] = typeof colF[k] === 'boolean' ? false : '';
+    if (colKind === 'sealed') sF[k] = '';
+    else colF[k] = typeof colF[k] === 'boolean' ? false : '';
     renderCollection();
   });
   $('col-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
+  $('col-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b && b.dataset.k !== colKind) { colKind = b.dataset.k; setPref('colKind', colKind); colLimit = 120; renderCurrent(); } });
+  bindSealedAdd();
   $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
   document.querySelectorAll('.col-tabs').forEach((el) => el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');

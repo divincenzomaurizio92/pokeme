@@ -250,3 +250,22 @@ textarea { min-height: 70px; resize: vertical; }
 .binder-row input[data-bname] { flex: 1; min-width: 0; }
 .binder-row input[data-bfrom] { width: 64px; text-align: center; }
 .binder-row span { color: var(--muted); font-size: 0.82rem; }
+/* Sigillati */
+.kind-off { display: none !important; }
+.small-seg { border-width: 1.5px; }
+.small-seg button { padding: 6px; font-size: 0.88rem; }
+.sealed-box, .tile .img.sealed-box, .big-card .cimg.sealed-box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px 8px; background: #fff; border: 1.5px solid var(--line); text-align: center; }
+.sealed-box img { width: 90%; max-height: 45%; object-fit: contain; }
+.sealed-box img.noimg { display: none; }
+.sealed-type { font-size: 0.72rem; font-weight: 700; color: var(--ink); line-height: 1.2; }
+.tile .sealed-box { aspect-ratio: 245 / 342; border-radius: 7px; }
+.big-card .sealed-box { aspect-ratio: 245 / 342; border-radius: 9px; }
+.paidmark { font-style: normal; color: var(--muted); font-size: 0.72rem; }
+.big-card .gain { font-weight: 700; margin-top: 6px; }
+.big-card .gain.up { color: #1E7B34; }
+.big-card .gain.down { color: var(--red-dark); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row2 .field { min-width: 0; }
+button.add-set.pick { width: 100%; cursor: pointer; text-align: left; font: inherit; color: inherit; margin-bottom: 0; }
+.add-set .chg { color: var(--red); font-size: 0.85rem; }
+input[type=date] { width: 100%; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 9px; font: inherit; background: #fff; }
