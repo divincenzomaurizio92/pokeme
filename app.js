@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 7;
+const APP_VERSION = 8;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -778,6 +778,15 @@ async function removeItem(it, ask) {
 
 /* ================= ESPANSIONI E COMPLETAMENTO ================= */
 let setsGroup = 'x';
+/* Lingua della schermata Espansioni: di solito Italiano; Inglese e Giapponese si aprono con il «+».
+   In «Italiano» si contano insieme carte italiane e inglesi (stesse espansioni); «Inglese» mostra solo
+   le espansioni in cui avete carte inglesi, con il nome inglese. */
+let setsLang = 'it', setsMore = false;
+function renderSetsLang() {
+  const open = setsMore || setsLang !== 'it';
+  $('sets-group').innerHTML = `<button data-l="it"${setsLang === 'it' ? ' class="on"' : ''}>Italiano</button>${open
+    ? `<button data-l="en"${setsLang === 'en' ? ' class="on"' : ''}>Inglese</button><button data-l="ja"${setsLang === 'ja' ? ' class="on"' : ''}>Giapponese</button>` : ''}<button class="seg-plus" id="sets-plus" aria-label="${open ? 'Nascondi le altre lingue' : 'Altre lingue'}">${open ? '−' : '+'}</button>`;
+}
 function ownedInGroup(group) { return owned().filter((i) => groupOf(i.lang) === group); }
 function progressOf(group, setId, official) {
   const nums = new Set(ownedInGroup(group).filter((i) => i.setId === setId).map((i) => normNum(i.n)));
@@ -787,9 +796,10 @@ function progressOf(group, setId, official) {
 }
 async function renderSets() {
   const box = $('sets-list');
-  document.querySelectorAll('#sets-group button').forEach((b) => b.classList.toggle('on', b.dataset.g === setsGroup));
+  renderSetsLang();
+  setsGroup = groupOf(setsLang);
   const group = setsGroup;
-  const ids = [...new Set(ownedInGroup(group).map((i) => i.setId))];
+  const ids = [...new Set(ownedInGroup(group).filter((i) => setsLang !== 'en' || i.lang === 'en').map((i) => i.setId))];
   let ix = idx[group];
   if (!ix) {
     box.innerHTML = '<p class="loading">Carico l\'elenco delle espansioni…</p>';
@@ -802,9 +812,9 @@ async function renderSets() {
     const pct = s.official ? Math.min(100, Math.round((p.base / s.official) * 100)) : 0;
     return `<button class="lrow" data-set="${esc(s.id)}">
       ${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : '<span class="sym-ph"></span>'}
-      <span class="t"><b>${esc(s.name)}</b><span>${p.base} su ${s.official || '?'}${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</span><div class="bar"><i style="width:${pct}%"></i></div></span>
+      <span class="t"><b>${esc(setsLang === 'en' ? s.nameEn || s.name : s.name)}</b><span>${p.base} su ${s.official || '?'}${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</span><div class="bar"><i style="width:${pct}%"></i></div></span>
       <span class="r">${pct}%</span></button>`;
-  }).join('') : `<p class="empty"><b>Nessuna espansione ancora</b>Le espansioni compaiono qui quando aggiungete le carte.</p>`)
+  }).join('') : `<p class="empty"><b>Nessuna espansione ancora</b>${setsLang === 'it' ? 'Le espansioni compaiono qui quando aggiungete le carte.' : `Qui compaiono le espansioni in cui avete carte in ${setsLang === 'en' ? 'inglese' : 'giapponese'}.`}</p>`)
     + '<button class="btn ghost wide" id="sets-all">Sfoglia tutte le espansioni</button>';
 }
 /* Elenco di tutte le espansioni, divise per serie, dalla più recente. Serve per sfogliare e per scegliere. */
@@ -1751,7 +1761,17 @@ function bind() {
     if (screen !== 'wish') showScreen('wish'); else renderWish();
   }));
   bindDex();
-  $('sets-group').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (b) { setsGroup = b.dataset.g; renderSets(); } });
+  $('sets-group').addEventListener('click', (e) => {
+    if (e.target.closest('#sets-plus')) {
+      const open = setsMore || setsLang !== 'it';
+      setsMore = !open;
+      if (open) setsLang = 'it';
+      renderSets();
+      return;
+    }
+    const b = e.target.closest('[data-l]');
+    if (b && b.dataset.l !== setsLang) { setsLang = b.dataset.l; renderSets(); }
+  });
   $('sets-list').addEventListener('click', (e) => {
     if (e.target.id === 'sets-all') return openAllSets(setsGroup, (id) => openSet(setsGroup, id));
     const b = e.target.closest('[data-set]');
