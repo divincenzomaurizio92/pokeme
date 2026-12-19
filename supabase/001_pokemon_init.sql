@@ -80,6 +80,8 @@ revoke all on function public.pokemon_join() from public, anon;
 grant execute on function public.pokemon_join() to authenticated;
 revoke all on function public.pokemon_is_member(uuid) from public, anon;
 grant execute on function public.pokemon_is_member(uuid) to authenticated;
+revoke all on function public.pokemon_touch() from public, anon;
+revoke all on function public.pokemon_touch_collection() from public, anon;
 
 alter table public.pokemon_collections enable row level security;
 alter table public.pokemon_allowed enable row level security;
@@ -95,12 +97,14 @@ create policy pokemon_items_insert on public.pokemon_items for insert to authent
 create policy pokemon_items_update on public.pokemon_items for update to authenticated using (public.pokemon_is_member(collection_id)) with check (public.pokemon_is_member(collection_id));
 
 revoke all on public.pokemon_collections, public.pokemon_allowed, public.pokemon_members, public.pokemon_items from anon;
+revoke all on public.pokemon_collections, public.pokemon_allowed, public.pokemon_members, public.pokemon_items from authenticated;
 grant select, update on public.pokemon_collections to authenticated;
 grant select on public.pokemon_allowed, public.pokemon_members to authenticated;
 grant select, insert, update on public.pokemon_items to authenticated;
 
 insert into public.pokemon_collections(name) values ('Collezione di casa');
 
+-- Applicato su DR HUB il 19/12/2026 (migrazione «pokemon_init»).
 -- Le due email ammesse (le stesse della Libreria) si aggiungono a parte, senza scriverle in questo file
 -- perché il repository è pubblico:
 -- insert into public.pokemon_allowed(email, collection_id, name)
