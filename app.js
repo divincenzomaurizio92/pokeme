@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 25;
+const APP_VERSION = 26;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -858,7 +858,9 @@ function openItem(id) {
       <div class="field"><label>Condizione</label><div class="chips conds">${CONDS.map(([c, t]) => `<button class="chip cond-${c}${it.cond === c ? ' on' : ''}" data-cond="${c}" title="${t}">${c}</button>`).join('')}</div></div>
       <div class="field"><label for="i-place">Posizione</label><select id="i-place">${placeOptions(it.place)}</select></div>
       ${it.list ? '' : `<div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-qty="-1" aria-label="Una in meno">−</button><b>${it.qty || 1}</b><button class="mini-btn" data-qty="1" aria-label="Una in più">+</button></div></div>`}
-      <div class="field"><label for="i-paid">Prezzo (a copia, €)</label><input id="i-paid" type="text" inputmode="decimal" placeholder="Facoltativo" value="${it.paid != null ? esc(String(it.paid).replace('.', ',')) : ''}"></div>
+      ${it.list === 'wish'
+        ? `<div class="field"><label for="i-max">Prezzo massimo (€)</label><input id="i-max" type="text" inputmode="decimal" placeholder="Per esempio 15" value="${it.max != null ? esc(String(it.max).replace('.', ',')) : ''}"><p class="hint">${maxHint(it, unit)}</p></div>`
+        : `<div class="field"><label for="i-paid">Prezzo (a copia, €)</label><input id="i-paid" type="text" inputmode="decimal" placeholder="Facoltativo" value="${it.paid != null ? esc(String(it.paid).replace('.', ',')) : ''}"></div>`}
       ${it.list ? '' : `<div class="toggle-row"><span>Da scambiare</span><label class="switch"><input type="checkbox" id="i-trade"${it.trade ? ' checked' : ''}><i></i></label></div>`}
       ${it.notes || notesOpen ? `<div class="field"><label for="i-notes">Note</label><textarea id="i-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>` : '<button class="btn ghost small more-btn" data-act="notes">+ Note</button>'}
       <div class="sheet-actions">${it.list
@@ -892,14 +894,28 @@ function openItem(id) {
   });
   L.sheet.addEventListener('change', (e) => {
     if (e.target.id === 'i-trade') { it.trade = e.target.checked; touch(); }
-    if (e.target.id === 'i-paid') {
+    if (e.target.id === 'i-paid' || e.target.id === 'i-max') {
       const raw = e.target.value.trim().replace(/[€\s]/g, '').replace(',', '.');
       const v = raw === '' ? null : Number(raw);
       if (raw !== '' && (isNaN(v) || v < 0)) { toast('Scrivi un prezzo, per esempio 2,50.'); return; }
-      it.paid = v; touch();
+      if (e.target.id === 'i-paid') { it.paid = v; touch(); }
+      else { it.max = v ? Math.round(v * 100) / 100 : null; touch(); draw(); if (it.max) toast('Prezzo massimo salvato: vi avviso su Telegram quando ci scende.'); }
     }
   });
   L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'i-notes') { it.notes = e.target.value; touch(); } }, 400));
+}
+/* Desideri: il prezzo massimo. Ogni notte DR HUB confronta il prezzo Cardmarket con questo numero
+   e, se è sotto, manda l'avviso su Telegram (al massimo uno a settimana per carta). */
+function wishMark(it) {
+  if (ownedOf(it.card).length) return `<span style="color:var(--red-dark);font-weight:600">Già in collezione</span>`;
+  if (!it.max) return '';
+  const u = unitValue(it);
+  return `<span>${u != null ? money(u) : '?'} <i class="maxmark${u != null && u <= it.max ? ' ok">sotto il max' : `">max ${money(it.max)}`}</i></span>`;
+}
+function maxHint(it, unit) {
+  if (!it.max) return 'Scrivete quanto siete disposti a spendere: quando il prezzo Cardmarket ci scende sotto, arriva l\'avviso su Telegram.';
+  if (unit == null) return 'Vi avviso su Telegram quando il prezzo Cardmarket scende sotto questa cifra.';
+  return unit <= it.max ? `<b class="ok">Oggi costa ${money(unit)}: è già sotto il massimo.</b>` : `Oggi costa ${money(unit)}: mancano ${money(unit - it.max)} per arrivare al massimo.`;
 }
 async function removeItem(it, ask) {
   if (ask && !window.confirm(isSealed(it) ? `Eliminare ${it.name} dai sigillati?` : `Eliminare ${it.name} (${setNameOf(it)} ${it.n}) dalla collezione?`)) return;
@@ -1333,7 +1349,7 @@ function renderWish() {
   for (const it of list) value += (isSealed(it) ? wishPrice(it) : itemValue(it)) || 0;
   const wishN = list.reduce((s, i) => s + (wishTab === 'wish' ? 1 : i.qty || 1), 0);
   $('wish-totals').innerHTML = list.length ? `<div class="tot main"><b>${money(value)}</b><span>${wishTab === 'wish' ? 'per prendere tutto' : 'valore'}</span></div><div class="tot"><b>${numFmt.format(wishN)}</b><span>${wishTab === 'wish' ? (wishN === 1 ? 'desiderio' : 'desideri') : wishN === 1 ? 'carta' : 'carte'}</span></div>` : '';
-  $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : tileHtml(it, wishTab === 'wish' && ownedOf(it.card).length ? `<span style="color:var(--red-dark);font-weight:600">Già in collezione</span>` : ''))).join('');
+  $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : tileHtml(it, wishTab === 'wish' ? wishMark(it) : ''))).join('');
   const empty = $('wish-empty');
   empty.hidden = list.length > 0;
   empty.innerHTML = wishTab === 'wish'

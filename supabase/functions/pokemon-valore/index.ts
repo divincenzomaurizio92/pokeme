@@ -2,7 +2,8 @@
 // La chiama pg_cron ogni ora con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»), e decide da sola cosa fare:
 //  · di notte, dalle 5 (ora di Roma), una volta al giorno: valore della collezione in pokemon_value_history
 //    (carte con i prezzi Cardmarket da TCGdex, come nell'app; sigillati dai negozi collegati, poi valore scritto a mano, poi prezzo pagato)
-//    e 📈 avviso per le carte salite molto in una settimana (in pokemon_alerts: le manda pokemon-negozi, di notte restano per le 8);
+//    e avvisi sulle carte (in pokemon_alerts: le manda pokemon-negozi, di notte restano per le 8), al massimo uno per carta a settimana:
+//    📈 salita molto, 📉 crollata (solo carte da almeno 10 €), 🎯 desiderio sotto il prezzo massimo scritto nell'app;
 //  · la domenica dalle 20: il riepilogo della settimana su Telegram (carte, Pokémon nuovi, valore, carte salite, offerte dei negozi).
 // Body facoltativo: {"forza": "notte"} o {"forza": "domenica"} per provarle subito; {"prova": true} con "forza" → risponde senza salvare né mandare.
 const SB = Deno.env.get("SUPABASE_URL")!, SK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -19,12 +20,17 @@ const signed = (n: number) => (n >= 0 ? "+" : "−") + money(Math.abs(n));
 const DEX_TOTAL = 1025;
 // Una carta «sale molto» se in una settimana guadagna almeno il 30% e almeno 2 €.
 const RISE_PCT = 0.3, RISE_EUR = 2;
+// Una carta «crolla» se valeva almeno 10 € e in una settimana perde almeno il 30%.
+const FALL_PCT = 0.3, FALL_MIN = 10;
 
 function rome(d = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23", weekday: "short" }).formatToParts(d).map((x) => [x.type, x.value]));
   return { hour: Number(p.hour), day: `${p.year}-${p.month}-${p.day}`, sunday: p.weekday === "Sun" };
 }
 const dayMinus = (day: string, n: number) => { const d = new Date(day + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+// Il lunedì della settimana del giorno: serve per mandare al massimo un avviso per carta a settimana.
+const weekOf = (day: string) => { const d = new Date(day + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+const cmLink = (name: string) => `https://www.cardmarket.com/it/Pokemon/Products/Search?searchString=${encodeURIComponent(name)}`;
 const dayIt = (day: string) => { const [, m, d] = day.split("-"); return `${Number(d)}/${Number(m)}`; };
 
 async function chatId(): Promise<number | null> {
@@ -55,6 +61,7 @@ async function allItems(col: string) {
 const isSealed = (i: any) => i.kind === "sealed";
 const ownedCards = (items: any[]) => items.filter((i) => !i.list && !isSealed(i));
 const ownedSealed = (items: any[]) => items.filter((i) => !i.list && isSealed(i));
+const wishCards = (items: any[]) => items.filter((i) => i.list === "wish" && !isSealed(i) && Number(i.max) > 0);
 const priceKey = (i: any) => `${i.card}|${i.variant === "reverse" ? "r" : "n"}`;
 
 // Prezzi Cardmarket da TCGdex, come nell'app: «reverse» usa il prezzo reverse holo, le altre quello della carta.
@@ -101,16 +108,20 @@ const dexOf = (cards: any[]) => new Set(cards.map((i) => Number(i.dex) || 0).fil
 // ---------- Di notte: il valore del giorno e le carte salite ----------
 async function night(col: string, day: string, dry: boolean) {
   const items = await allItems(col);
-  const cards = ownedCards(items), sealed = ownedSealed(items);
-  const prices = await cardPrices(cards);
+  const cards = ownedCards(items), sealed = ownedSealed(items), wishes = wishCards(items);
+  const all = await cardPrices([...cards, ...wishes]);
+  const prices: Record<string, number> = {};
+  for (const i of cards) if (all[priceKey(i)]) prices[priceKey(i)] = all[priceKey(i)];
   const unitS = await sealedUnits(sealed);
   const valueCards = cards.reduce((s, i) => s + (prices[priceKey(i)] || 0) * (Number(i.qty) || 1), 0);
   const valueSealed = sealed.reduce((s, i) => s + (unitS(i) || 0) * (Number(i.qty) || 1), 0);
   const row = { collection_id: col, day, value_cards: Math.round(valueCards * 100) / 100, value_sealed: Math.round(valueSealed * 100) / 100,
     cards: cards.reduce((s, i) => s + (Number(i.qty) || 1), 0), sealed: sealed.reduce((s, i) => s + (Number(i.qty) || 1), 0), dex: dexOf(cards).size, prices };
-  // Carte salite: confronto con il valore di una settimana fa (o il giorno più vicino prima, fino a 10 giorni).
+  // Carte salite o crollate: confronto con il valore di una settimana fa (o il giorno più vicino prima, fino a 10 giorni).
   const old = (await db(`pokemon_value_history?select=day,prices&collection_id=eq.${col}&day=lte.${dayMinus(day, 7)}&day=gte.${dayMinus(day, 10)}&order=day.desc&limit=1`))?.[0];
-  const rises: string[] = [];
+  const week = weekOf(day);
+  const rises: string[] = [], falls: string[] = [], wished: string[] = [];
+  const label = (i: any) => `${i.name} (${i.setName || i.setId} ${i.n}${i.variant === "reverse" ? ", reverse" : ""})`;
   if (old) {
     const seen = new Set<string>();
     for (const i of cards) {
@@ -119,14 +130,26 @@ async function night(col: string, day: string, dry: boolean) {
       seen.add(k);
       const a = Number(old.prices?.[k]), b = prices[k];
       if (a > 0 && b && b - a >= RISE_EUR && b >= a * (1 + RISE_PCT)) {
-        const txt = `📈 ${i.name} (${i.setName || i.setId} ${i.n}) è salita del ${Math.round((b / a - 1) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
+        const txt = `📈 ${label(i)} è salita del ${Math.round((b / a - 1) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
         rises.push(txt);
-        if (!dry) await addAlert("rise", `rise:${col}:${k}:${day}`, txt);
+        if (!dry) await addAlert("rise", `rise:${col}:${k}:${week}`, txt);
+      } else if (a >= FALL_MIN && b && b <= a * (1 - FALL_PCT)) {
+        const txt = `📉 ${label(i)} è scesa del ${Math.round((1 - b / a) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
+        falls.push(txt);
+        if (!dry) await addAlert("fall", `fall:${col}:${k}:${week}`, txt);
       }
     }
   }
+  // Desideri: il prezzo Cardmarket di oggi è sotto il prezzo massimo scritto nell'app.
+  for (const i of wishes) {
+    const b = all[priceKey(i)], max = Number(i.max);
+    if (!b || b > max) continue;
+    const txt = `🎯 ${label(i)} è sotto il vostro prezzo massimo: oggi ${money(b)} (massimo ${money(max)})\n${cmLink(i.name)}`;
+    wished.push(txt);
+    if (!dry) await addAlert("wish", `wish:${col}:${i.id}:${week}`, txt);
+  }
   if (!dry) await db("pokemon_value_history?on_conflict=collection_id,day", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([row]) });
-  return { carte: row.cards, prezzi: Object.keys(prices).length, valore_carte: row.value_cards, valore_sigillati: row.value_sealed, pokedex: row.dex, salite: rises };
+  return { carte: row.cards, prezzi: Object.keys(prices).length, valore_carte: row.value_cards, valore_sigillati: row.value_sealed, pokedex: row.dex, salite: rises, scese: falls, desideri: wished };
 }
 
 // ---------- Domenica sera: il riepilogo della settimana ----------
@@ -163,6 +186,13 @@ async function sunday(col: string, day: string, dry: boolean) {
       }
       if (ups.length) r.push("", "📈 Le carte salite di più:", ...ups.sort((x, y) => y[0] - x[0]).slice(0, 3).map((x) => x[1]));
     }
+  }
+  // Gli avvisi sulle carte arrivati in settimana.
+  const cardAlerts = (await db(`pokemon_alerts?select=kind,text&kind=in.(rise,fall,wish)&created_at=gte.${encodeURIComponent(new Date(since).toISOString())}&order=id.asc&limit=200`)) || [];
+  if (cardAlerts.length) {
+    const n = (k: string) => cardAlerts.filter((a: any) => a.kind === k).length;
+    const parts = [n("rise") && `${n("rise")} salite`, n("fall") && `${n("fall")} scese`, n("wish") && `${n("wish")} desideri sotto il prezzo massimo`].filter(Boolean);
+    r.push("", `🔔 Avvisi sulle carte in settimana: ${parts.join(", ")}`);
   }
   // Offerte: i cali di prezzo dei sigillati della settimana, ancora validi (prodotto disponibile e allo stesso prezzo).
   const drops = (await db(`pokemon_alerts?select=dedupe_key,text,shop,pid&kind=eq.drop&created_at=gte.${encodeURIComponent(new Date(since).toISOString())}&order=id.desc&limit=500`)) || [];

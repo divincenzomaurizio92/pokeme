@@ -588,3 +588,8 @@ small.muted { color: var(--muted); font-weight: 400; }
 .openbar .t span { font-size: 0.8rem; color: #D9D6CF; }
 .openbar i { font-style: normal; font-weight: 700; } .openbar i.up { color: #7FD69B; } .openbar i.down { color: #FF8A8A; }
 .openbar .btn.ghost { color: #fff; border-color: rgba(255,255,255,.4); background: transparent; }
+
+/* ===== v26 ===== */
+.maxmark { font-style: normal; font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
+.maxmark.ok { color: var(--good); font-weight: 700; }
+.field .hint b.ok { color: var(--good); }
