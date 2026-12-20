@@ -362,3 +362,10 @@ button.tot.link b { color: var(--red); }
 .ph-cam.album .ph-grid i { border: 1px dashed rgba(255,255,255,0.55); }
 .ph-block.dup { border-left: 4px solid var(--red); padding-left: 8px; }
 .ph-dropall { justify-content: flex-end; margin: 4px 0; }
+
+/* v16 · carte già nel mucchio: una riga compatta */
+.ph-dup { display: flex; align-items: center; gap: 8px; padding: 6px 8px; margin: 6px 0; border: 1.5px dashed var(--line, #ccc); border-radius: 10px; background: var(--card); }
+.ph-dup .cimg { width: 34px; border-radius: 3px; }
+.ph-dup .t { flex: 1; display: flex; flex-direction: column; font-size: 0.8rem; color: var(--muted, #666); min-width: 0; }
+.ph-dup .t b { color: var(--ink); font-size: 0.9rem; }
+.ph-dup .btn { padding: 5px 9px; }

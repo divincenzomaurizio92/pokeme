@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1551,10 +1551,8 @@ function renderPhoto() {
   else if ($('ph-msg').dataset.login) { $('ph-msg').innerHTML = ''; }
   $('ph-msg').dataset.login = cloudUser ? '' : '1';
   $('ph-last').innerHTML = cam.lastAdded.length ? `<div class="ph-found">${cam.lastAdded.map((a) => flashHtml(a.c, a.setId, a.variant, a, 'ph:' + a.item.id)).join('')}</div>` : '';
-  $('ph-res').innerHTML = (cam.blocks.length > 1 ? `<div class="row ph-dropall"><button class="btn ghost small" id="ph-dropall">Scarta tutte (${cam.blocks.length})</button></div>` : '') + cam.blocks.map((b, k) => b.dup
-    ? `<div class="ph-block dup" data-blk="${k}"><p class="hint"><b>Già inserita in questo mucchio</b>${b.pos ? ' · tasca ' + b.pos : ''}: forse è la stessa carta vista in due foto.</p>
-      <div class="ph-found">${flashHtml(b.dup.c, b.dup.setId, b.dup.variant, { merged: false, item: {} }, 'nodo').replace(/<button[^>]*>Annulla<\/button>/, '')}</div>
-      <div class="row"><button class="btn primary small" data-blkagain="${k}">È un'altra copia: aggiungi</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`
+  $('ph-res').innerHTML = (cam.blocks.length > 1 ? `<div class="row ph-dropall"><button class="btn ghost small" id="ph-dropall">Togli tutte (${cam.blocks.length})</button></div>` : '') + cam.blocks.map((b, k) => b.dup
+    ? `<div class="ph-dup" data-blk="${k}">${imgTag(b.dup.c.img, 'cimg', 'low', b.dup.c.name)}<span class="t"><b>${esc(b.dup.c.name)} ${esc(b.dup.c.n)}</b><span>Già nel mucchio${b.pos ? ' · tasca ' + b.pos : ''}: non aggiunta</span></span><button class="btn ghost small" data-blkagain="${k}">Aggiungi</button><button class="btn ghost small" data-blkdrop="${k}" aria-label="Togli">✕</button></div>`
     : `<div class="ph-block" data-blk="${k}"><p class="hint"><b>Da scegliere</b>${b.pos ? ' · tasca ' + b.pos : ''} · letto «${esc(b.read)}»${b.unsure ? ' (poco leggibile)' : ''}</p>${b.many ? bulkCandidatesHtml(b.many).replace(/data-bpick=/g, `data-blk="${k}" data-bpick=`) : `<p class="empty">${esc(b.none)}</p>`}
     <div class="row"><button class="btn ghost small" data-blkfix="${k}">Inserisci a mano</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`).join('');
   const tot = rz.session.length;
@@ -1565,7 +1563,7 @@ function renderPhoto() {
 }
 async function scanCall(b64, modello) {
   if (!sb || !cloudUser) throw new Error('login');
-  const body = Array.isArray(b64) ? { immagini: b64, modo: 'album', modello: 'veloce' } : { immagine: b64, modello };
+  const body = Array.isArray(b64) ? { immagini: b64, modo: 'album', modello: 'veloce', fonte: cam.fonte || '' } : { immagine: b64, modello, fonte: cam.fonte || '' };
   const { data, error } = await sb.functions.invoke('pokemon-scan', { body });
   if (data && data.costo) addScanCost(data.costo);
   if (error || !data || !data.ok) throw new Error((data && data.error) || (error && error.message) || 'errore');
@@ -1662,8 +1660,12 @@ async function shoot(b64) {
     const added = [];
     // Una carta già entrata in questo mucchio non rientra da sola: spesso è la riga sopra o sotto vista in due foto.
     const inPile = new Set(rz.session.map((e) => e.setId + '|' + normNum(e.n)));
+    // Foto libera con più carte: una carta senza numero leggibile, accanto a carte riconosciute, è quasi sempre
+    // un pezzo della carta vicina; si scarta.
+    const someOk = res.some((r) => r.one && r.ok);
     for (let k = 0; k < read.length; k++) {
       const r = res[k], x = read[k], lang = x.lingua === 'en' ? 'en' : 'it', pos = album ? x.tasca : 0;
+      if (!album && read.length > 1 && someOk && !(r.one && r.ok) && !hasNumber(x)) continue;
       if (r.one && r.ok && inPile.has(r.one.setId + '|' + normNum(r.one.c.n))) cam.blocks.push({ dup: { c: r.one.c, setId: r.one.setId, variant: rev ? 'reverse' : 'normal' }, lang, rev, pos });
       else if (r.one && r.ok) { const a = await bulkAdd(r.one.c, r.one.setId, { quiet: true, rev, lang }); added.push(a); inPile.add(r.one.setId + '|' + normNum(r.one.c.n)); }
       else cam.blocks.push({ read: readLabel(x), unsure: !x.sicura, lang, rev, pos, many: r.many, none: r.none, q: readQueries(x)[0] || '' });
@@ -1688,11 +1690,12 @@ async function shoot(b64) {
    (Claude rimpicciolisce ogni immagine sopra ~1.500 px: con 9 carte in una foto sola i numeri diventano illeggibili).
    rect = la pagina dentro la foto, in frazioni (0–1). Ogni tasca prende un margine del 6% per gli spostamenti. */
 function albumCrops(src, w, h, rect) {
-  const out = [], pad = 0.06;
+  // Margini: 8% ai lati e sopra, 18% sotto (il numero è in fondo alla carta: la riga in basso è quella che si perde di più).
+  const out = [], px = 0.08, pt = 0.08, pb = 0.18;
   const cw = (rect.w * w) / 3, ch = (rect.h * h) / 3;
   for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
-    const x0 = Math.max(0, rect.x * w + (c - pad) * cw), x1 = Math.min(w, rect.x * w + (c + 1 + pad) * cw);
-    const y0 = Math.max(0, rect.y * h + (r - pad) * ch), y1 = Math.min(h, rect.y * h + (r + 1 + pad) * ch);
+    const x0 = Math.max(0, rect.x * w + (c - px) * cw), x1 = Math.min(w, rect.x * w + (c + 1 + px) * cw);
+    const y0 = Math.max(0, rect.y * h + (r - pt) * ch), y1 = Math.min(h, rect.y * h + (r + 1 + pb) * ch);
     const x = x0, y = y0, ww = Math.max(1, x1 - x0), hh = Math.max(1, y1 - y0);
     const k = Math.min(1, 1100 / Math.max(ww, hh));
     const cv = document.createElement('canvas');
@@ -1703,8 +1706,8 @@ function albumCrops(src, w, h, rect) {
   return out;
 }
 /* Dove sta la griglia disegnata sull'inquadratura, in frazioni del video (il video è mostrato «a riempimento»). */
-function gridInVideo() {
-  const v = $('ph-video'), g = $('ph-grid').getBoundingClientRect(), b = $('ph-cam').getBoundingClientRect();
+function gridInVideo(el) {
+  const v = $('ph-video'), g = (el || $('ph-grid')).getBoundingClientRect(), b = $('ph-cam').getBoundingClientRect();
   const vw = v.videoWidth, vh = v.videoHeight, k = Math.max(b.width / vw, b.height / vh);
   const ox = (b.width - vw * k) / 2, oy = (b.height - vh * k) / 2;
   const fx = (g.left - b.left - ox) / k / vw, fy = (g.top - b.top - oy) / k / vh;
@@ -1738,8 +1741,9 @@ async function shootAlbum() {
       let W = bmp.width, H = bmp.height, X = 0, Y = 0;
       if (W / H > ar) { W = H * ar; X = (bmp.width - W) / 2; } else { H = W / ar; Y = (bmp.height - H) / 2; }
       crops = albumCrops(bmp, bmp.width, bmp.height, { x: (X + g.x * W) / bmp.width, y: (Y + g.y * H) / bmp.height, w: (g.w * W) / bmp.width, h: (g.h * H) / bmp.height });
+      cam.fonte = `foto ${bmp.width}x${bmp.height}, video ${v.videoWidth}x${v.videoHeight}`;
       bmp.close && bmp.close();
-    } else crops = albumCrops(v, v.videoWidth, v.videoHeight, g);
+    } else { crops = albumCrops(v, v.videoWidth, v.videoHeight, g); cam.fonte = `video ${v.videoWidth}x${v.videoHeight}`; }
   } finally { cam.pending--; }
   shoot(crops);
 }
@@ -1747,7 +1751,15 @@ function shootNow() {
   const v = $('ph-video');
   if (!cam.stream || !v.videoWidth) { $('ph-file').click(); return; }
   if (cam.mode === 'album') { shootAlbum(); return; }
-  const b64 = toJpeg(v, v.videoWidth, v.videoHeight);
+  const g = gridInVideo($('ph-cam'));
+  const x = Math.max(0, g.x) * v.videoWidth, y = Math.max(0, g.y) * v.videoHeight;
+  const w = Math.min(1, g.x + g.w) * v.videoWidth - x, h = Math.min(1, g.y + g.h) * v.videoHeight - y;
+  const k = Math.min(1, 2400 / Math.max(w, h));
+  const c2 = document.createElement('canvas');
+  c2.width = Math.round(w * k); c2.height = Math.round(h * k);
+  c2.getContext('2d').drawImage(v, x, y, w, h, 0, 0, c2.width, c2.height);
+  const b64 = c2.toDataURL('image/jpeg', 0.85).split(',')[1];
+  cam.fonte = `inquadratura ${Math.round(w)}x${Math.round(h)} di ${v.videoWidth}x${v.videoHeight}`;
   const cv = $('ph-cam'); cv.classList.remove('flashed'); void cv.offsetWidth; cv.classList.add('flashed');
   shoot(b64);
 }
@@ -1757,6 +1769,7 @@ async function shootFile(f) {
     const bmp = await createImageBitmap(f);
     // Pagina dell'album dalla galleria: la pagina riempie la foto (si lascia solo un bordino del 2%).
     const b64 = cam.mode === 'album' ? albumCrops(bmp, bmp.width, bmp.height, { x: 0.02, y: 0.02, w: 0.96, h: 0.96 }) : toJpeg(bmp, bmp.width, bmp.height);
+    cam.fonte = `galleria ${bmp.width}x${bmp.height}`;
     bmp.close && bmp.close();
     shoot(b64);
   } catch (e) { toast('Non riesco ad aprire questa foto.'); }

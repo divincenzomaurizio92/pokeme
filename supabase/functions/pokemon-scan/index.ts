@@ -96,7 +96,7 @@ Deno.serve(async (req) => {
   const d = jsonDa(testo);
   // Registro: solo cosa è stato letto (nome, codice, numero, sicura), per capire quando serve Sonnet. La foto non si salva.
   const letture = (Array.isArray(d?.carte) ? d.carte : []).slice(0, 30).map((x: any) => [album ? `T${s(x?.tasca, 2)}` : null, s(x?.nome, 30), s(x?.codice, 6), s(x?.promo, 14) || [s(x?.numero, 10), s(x?.totale, 6)].filter(Boolean).join("/"), x?.lingua, x?.sicura === true ? "sicura" : "incerta"].filter(Boolean).join(" "));
-  console.log(JSON.stringify({ modello: m.id, modo: album ? `album ${imgs.length}` : "foto", tin, tout, costo, carte: Array.isArray(d?.carte) ? d.carte.length : -1, letture }));
+  console.log(JSON.stringify({ modello: m.id, modo: album ? `album ${imgs.length}` : "foto", fonte: s(b?.fonte, 60), tin, tout, costo, carte: Array.isArray(d?.carte) ? d.carte.length : -1, letture }));
   if (!d) return out({ ok: false, error: "risposta non leggibile", costo });
   const carte = (Array.isArray(d.carte) ? d.carte : []).slice(0, 30).filter((x: any) => x && (x.numero || x.promo || x.nome)).map((x: any) => ({
     nome: s(x.nome, 60), codice: s(x.codice, 6), numero: s(x.numero, 10), totale: s(x.totale, 6), promo: s(x.promo, 14),
