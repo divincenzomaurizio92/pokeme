@@ -494,10 +494,10 @@ img.img:not(.ld), img.cimg:not(.ld) { background: linear-gradient(100deg, #E6E4D
 .top-title h1 { font-size: 1.35rem; font-weight: 700; }
 
 /* E · Riepilogo: il valore in grande, il Pokédex con il prossimo traguardo */
-.totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.totals .tot.main { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 14px; border-width: 2px; }
-.totals .tot.main b { font-size: 1.9rem; line-height: 1.1; }
-.totals .tot.main span { text-align: right; }
+#totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#totals .tot.main { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 14px; border-width: 2px; }
+#totals .tot.main b { font-size: 1.9rem; line-height: 1.1; }
+#totals .tot.main span { text-align: right; }
 .totals .tot b { font-size: 1.25rem; }
 .dexline .row b { font-size: 1.15rem; }
 .dexline .row b small { font-family: system-ui, sans-serif; font-weight: 500; font-size: 0.78rem; color: var(--muted); }
@@ -522,3 +522,22 @@ img.img:not(.ld), img.cimg:not(.ld) { background: linear-gradient(100deg, #E6E4D
   .screen:not([hidden]), .layer, .layer .sheet { animation: none; }
   .tile:active .img { transform: none; }
 }
+
+/* ===== v24 ===== */
+/* Condizione a colori, come su Cardmarket */
+.conds .chip { display: inline-flex; align-items: center; gap: 6px; }
+.conds .chip::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--cc); flex: none; }
+.conds .chip.on { background: var(--cc); border-color: var(--cc); color: #fff; }
+.conds .chip.on::before { background: #fff; }
+.cond-MT { --cc: #1E88C8; } .cond-NM { --cc: #1F7A43; } .cond-EX { --cc: #7CA82B; } .cond-GD { --cc: #D9A400; }
+.cond-LP { --cc: #E8831A; } .cond-PL { --cc: #D9531E; } .cond-PO { --cc: #C0262D; }
+.conds .chip.cond-GD.on { color: var(--ink); }
+.more-btn { margin: 2px 0 10px; }
+.zoom { flex-direction: column; gap: 10px; }
+.zoom img { max-height: calc(100% - 30px); }
+.zoom-x { color: #D9D6CF; font-size: 0.8rem; }
+.other-shops .list { margin-top: 4px; }
+.other-shops .hint { margin: 0 0 4px; }
+/* Pokédex: la riga dei catturati prende tutta la larghezza, così la barra si vede crescere */
+#dex-totals .tot.main { grid-column: 1 / -1; }
+#dex-totals .tot.main .bar { height: 8px; }

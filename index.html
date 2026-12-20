@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PokeME">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.webmanifest?v=23">
-<link rel="icon" href="icons/icon.svg?v=23" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon-180.png?v=23">
+<link rel="manifest" href="manifest.webmanifest?v=24">
+<link rel="icon" href="icons/icon.svg?v=24" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=24">
 <link rel="preconnect" href="https://api.tcgdex.net">
 <link rel="preconnect" href="https://assets.tcgdex.net">
-<link rel="stylesheet" href="style.css?v=23">
+<link rel="stylesheet" href="style.css?v=24">
 </head>
 <body>
 <div class="save-warning" id="save-warning" role="alert" hidden>Le ultime modifiche non sono salvate sul telefono. Scarica un backup da Altro.</div>
@@ -87,7 +87,7 @@
     <div class="searchbar">
       <input id="dex-q" type="search" placeholder="Cerca un Pokémon (nome o numero)" autocomplete="off" aria-label="Cerca un Pokémon">
     </div>
-    <div class="seg" id="dex-mode"><button data-m="all" class="on">Tutti</button><button data-m="have">Presi</button><button data-m="miss">Mancanti</button></div>
+    <div class="seg" id="dex-mode"><button data-m="all" class="on">Tutti</button><button data-m="have">Catturati</button><button data-m="miss">Mancanti</button></div>
     <div class="chips hscroll" id="dex-gen"></div>
     <div class="grid" id="dex-grid"></div>
     <div class="empty" id="dex-empty" hidden></div>
@@ -103,7 +103,7 @@
     <div class="chips hscroll" id="shop-kind"></div>
     <div class="shop-bar">
       <select id="shop-shop" aria-label="Negozio"></select>
-      <select id="shop-sort" aria-label="Ordine"><option value="new">Novità</option><option value="cheap">Prezzo più basso</option></select>
+      <select id="shop-sort" aria-label="Ordine"><option value="new">Novità</option><option value="cheap">Prezzo più basso</option><option value="dear">Prezzo più alto</option></select>
     </div>
     <div class="toggle-row"><span>Solo disponibili</span><label class="switch"><input type="checkbox" id="shop-avail"><i></i></label></div>
     <div class="toggle-row"><span>Mostra nascosti</span><label class="switch"><input type="checkbox" id="shop-hidden"><i></i></label></div>
@@ -175,9 +175,9 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/supabase.min.js?v=23"></script>
-<script src="pokedex.js?v=23"></script>
-<script src="app.js?v=23"></script>
-<script src="cloud.js?v=23"></script>
+<script src="vendor/supabase.min.js?v=24"></script>
+<script src="pokedex.js?v=24"></script>
+<script src="app.js?v=24"></script>
+<script src="cloud.js?v=24"></script>
 </body>
 </html>

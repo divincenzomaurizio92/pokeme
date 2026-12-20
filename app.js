@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -827,7 +827,7 @@ function openItem(id) {
   const it = state.items.find((x) => x.id === id);
   if (!it) return;
   if (isSealed(it)) return it.list === 'wish' && it.watch ? openWatch(it) : openSealed(it);
-  let detail = null;
+  let detail = null, notesOpen = false;
   const L = openLayer('', { onClose: () => { mergeDupes(); renderCurrent(); } });
   bindTilt(L.sheet);
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
@@ -840,7 +840,7 @@ function openItem(id) {
     const isJa = it.lang === 'ja';
     L.sheet.innerHTML = `${sheetHead(it.name)}
       <div class="big-card">
-        <div class="tilt" data-zoom="${esc(it.img || '')}">${imgTag(it.img, 'cimg', 'high', it.name)}<i class="glare" aria-hidden="true"></i></div>
+        <div class="tilt">${imgTag(it.img, 'cimg', 'high', it.name)}<i class="glare" aria-hidden="true"></i></div>
         ${it.img ? '<p class="hint center tilt-hint">Muovi il dito sulla carta · toccala per ingrandirla</p>' : ''}
         <div class="big-info">
           <div class="t">
@@ -854,12 +854,12 @@ function openItem(id) {
       </div>
       ${isJa ? '' : `<div class="field"><label>Lingua</label><div class="chips">${['it', 'en'].map((l) => `<button class="chip${it.lang === l ? ' on' : ''}" data-lang="${l}">${LANGS[l]}</button>`).join('')}</div></div>`}
       <div class="field"><label>Variante</label><div class="chips">${vKeys.map((k) => `<button class="chip${it.variant === k ? ' on' : ''}" data-var="${k}">${VARIANTS[k]}</button>`).join('')}</div></div>
-      <div class="field"><label>Condizione</label><div class="chips">${CONDS.map(([c, t]) => `<button class="chip${it.cond === c ? ' on' : ''}" data-cond="${c}" title="${t}">${c}</button>`).join('')}</div></div>
+      <div class="field"><label>Condizione</label><div class="chips conds">${CONDS.map(([c, t]) => `<button class="chip cond-${c}${it.cond === c ? ' on' : ''}" data-cond="${c}" title="${t}">${c}</button>`).join('')}</div></div>
       <div class="field"><label for="i-place">Posizione</label><select id="i-place">${placeOptions(it.place)}</select></div>
       ${it.list ? '' : `<div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-qty="-1" aria-label="Una in meno">−</button><b>${it.qty || 1}</b><button class="mini-btn" data-qty="1" aria-label="Una in più">+</button></div></div>`}
-      <div class="field"><label for="i-paid">Prezzo pagato (a copia, €)</label><input id="i-paid" type="text" inputmode="decimal" placeholder="Facoltativo" value="${it.paid != null ? esc(String(it.paid).replace('.', ',')) : ''}"></div>
+      <div class="field"><label for="i-paid">Prezzo (a copia, €)</label><input id="i-paid" type="text" inputmode="decimal" placeholder="Facoltativo" value="${it.paid != null ? esc(String(it.paid).replace('.', ',')) : ''}"></div>
       ${it.list ? '' : `<div class="toggle-row"><span>Da scambiare</span><label class="switch"><input type="checkbox" id="i-trade"${it.trade ? ' checked' : ''}><i></i></label></div>`}
-      <div class="field"><label for="i-notes">Note</label><textarea id="i-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>
+      ${it.notes || notesOpen ? `<div class="field"><label for="i-notes">Note</label><textarea id="i-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>` : '<button class="btn ghost small more-btn" data-act="notes">+ Note</button>'}
       <div class="sheet-actions">${it.list
         ? '<button class="btn primary" data-act="got">L\'ho preso</button><button class="btn danger" data-act="del">Togli dai desideri</button>'
         : '<button class="btn danger" data-act="del">Elimina</button><button class="btn primary" data-close>Fatto</button>'}</div>`;
@@ -878,6 +878,10 @@ function openItem(id) {
       const q = (it.qty || 1) + Number(b.dataset.qty);
       if (q < 1) { b.blur(); return removeItem(it, true); }
       it.qty = q; touch(); draw();
+    } else if (b.dataset.act === 'notes') {
+      notesOpen = true; draw();
+      const ta = L.sheet.querySelector('#i-notes');
+      if (ta) ta.focus();
     } else if (b.dataset.act === 'del') removeItem(it, !it.list);
     else if (b.dataset.act === 'got') {
       it.list = ''; it.addedAt = Date.now(); touch();
@@ -2368,7 +2372,7 @@ function renderSealedForm() {
       <div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-sqty="-1" aria-label="Uno in meno">−</button><b>${sd.qty}</b><button class="mini-btn" data-sqty="1" aria-label="Uno in più">+</button></div></div>
       <div class="field"><label for="sd-date">Data d'acquisto</label><input id="sd-date" type="date" value="${esc(sd.date)}"></div>
     </div>
-    <div class="field"><label for="sd-paid">Prezzo pagato (a pezzo, €)</label><input id="sd-paid" type="text" inputmode="decimal" value="${esc(sd.paid)}" placeholder="Es. 49,90"></div>
+    <div class="field"><label for="sd-paid">Prezzo (a pezzo, €)</label><input id="sd-paid" type="text" inputmode="decimal" value="${esc(sd.paid)}" placeholder="Es. 49,90"></div>
     ${sd.more ? `<div class="more-box">
       <div class="field"><label for="sd-shop">Negozio</label><input id="sd-shop" type="text" list="sd-shops" value="${esc(sd.shop)}" placeholder="Es. Pandaroni"><datalist id="sd-shops">${shops.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
       <div class="field"><label for="sd-place">Posizione</label><select id="sd-place">${placeOptions(sd.place)}</select></div>
@@ -2454,7 +2458,7 @@ function openSealed(it) {
       <div class="field"><label for="so-name">Nome</label><input id="so-name" type="text" value="${esc(it.name)}"></div>
       <div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-sqty="-1" aria-label="Uno in meno">−</button><b>${it.qty || 1}</b><button class="mini-btn" data-sqty="1" aria-label="Uno in più">+</button></div></div>
       <div class="row2">
-        <div class="field"><label for="so-paid">Prezzo pagato (a pezzo, €)</label><input id="so-paid" type="text" inputmode="decimal" value="${esc(moneyInput(it.paid))}" placeholder="Facoltativo"></div>
+        <div class="field"><label for="so-paid">Prezzo (a pezzo, €)</label><input id="so-paid" type="text" inputmode="decimal" value="${esc(moneyInput(it.paid))}" placeholder="Facoltativo"></div>
         <div class="field"><label for="so-value">Valore attuale (a pezzo, €)</label><input id="so-value" type="text" inputmode="decimal" value="${esc(moneyInput(it.value))}" placeholder="Es. 65"></div>
       </div>
       <div class="row2">
@@ -2574,6 +2578,7 @@ function shopList() {
     return true;
   });
   if (shF.sort === 'cheap') list.sort((a, b) => (a.price == null) - (b.price == null) || Number(a.price) - Number(b.price));
+  else if (shF.sort === 'dear') list.sort((a, b) => (a.price == null) - (b.price == null) || Number(b.price) - Number(a.price));
   else list.sort((a, b) => (b.available - a.available) || Date.parse(b.first_seen) - Date.parse(a.first_seen) || a.title.localeCompare(b.title, 'it'));
   return list;
 }
@@ -2639,13 +2644,69 @@ function prodHead(p, fallback) {
       </div>
     </div>`;
 }
+/* Lo stesso prodotto negli altri negozi. Ogni negozio lo chiama a modo suo
+   («Megaevoluzione Buio Pesto PBL Set Allenatore Fuoriclasse (IT)», «PK10416-I - POKEMON M5 - SET ALLENATORE FUORICLASSE BUIO PESTO»…):
+   si tolgono le parole di tutti (Pokémon, buste, set, la serie, sigle e codici) e restano quelle che lo distinguono
+   (Buio Pesto, Charmeleon, Garchomp di Camilla…). Due prodotti sono lo stesso se hanno tipo, lingua e numeri uguali
+   (36 buste, Serie 2) e le parole distintive dell'uno sono tutte nell'altro. */
+const SAME_GEN = new Set('pokemon gcc tcg carte carta card cards game il la lo le i gli di da del della dello dei delle con e ed in a al per the of and box scatola scatole set ita it eng en jap jp italiano italiana inglese buste busta bustine bustina pack packs collezione collection pz edizione nuovo nuova x display allenatore fuoriclasse elite trainer blister tin premium speciale special mini sigillato sealed preordine'.split(' '));
+const SAME_SERIES = new Set('scarlatto violetto megaevoluzione megaevoluzioni spada scudo sole luna'.split(' '));
+const sameCache = new Map();
+function sameParts(p) {
+  let r = sameCache.get(p.title);
+  if (r) return r;
+  const t = String(p.title || '').replace(/\([^)]*\)/g, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const mixed = /[a-z]/.test(t);
+  const nums = new Set(), ser = new Set(), dist = new Set();
+  for (let x of t.split(/[^A-Za-z0-9.]+/)) {
+    x = x.replace(/^\.+|\.+$/g, '');
+    if (!x || (mixed && /^[A-Z]{2,4}$/.test(x))) continue;
+    x = x.toLowerCase();
+    if (/^pk\d+/.test(x) || /^[a-z]{1,3}\d{1,3}[a-z]?$/.test(x)) continue;
+    if (/^\d+(\.\d+)?$/.test(x)) nums.add(x);
+    else if (SAME_SERIES.has(x)) ser.add(x);
+    else if (!SAME_GEN.has(x) && x.length > 1) dist.add(x);
+  }
+  r = { nums: [...nums].sort().join(' '), ser: [...ser].sort().join(' '), dist };
+  sameCache.set(p.title, r);
+  return r;
+}
+function sameProduct(a, b) {
+  if (a.kind !== b.kind || a.lang !== b.lang || a.shop === b.shop) return false;
+  const A = sameParts(a), B = sameParts(b);
+  if (A.nums !== B.nums) return false;
+  if (!A.dist.size && !B.dist.size) return Boolean(A.ser) && A.ser === B.ser;
+  if (!A.dist.size || !B.dist.size) return false;
+  let inter = 0;
+  for (const w of A.dist) if (B.dist.has(w)) inter++;
+  return inter === Math.min(A.dist.size, B.dist.size) && inter / Math.max(A.dist.size, B.dist.size) >= 0.5;
+}
+function otherShopsHtml(p) {
+  const same = (shopProds || []).filter((q) => sameProduct(p, q));
+  if (!same.length) return '';
+  const best = new Map();   // un prodotto per negozio: il migliore (disponibile, poi il più economico)
+  for (const q of same) {
+    const o = best.get(q.shop);
+    if (!o || (q.available - o.available) > 0 || (q.available === o.available && Number(q.price || 1e9) < Number(o.price || 1e9))) best.set(q.shop, q);
+  }
+  const list = [...best.values()].sort((a, b) => (b.available - a.available) || (a.price == null) - (b.price == null) || Number(a.price) - Number(b.price));
+  const n = list.filter((q) => q.available).length + (p.available ? 1 : 0);
+  return `<div class="field other-shops"><label>Negli altri negozi</label>
+    <p class="hint">${n ? `Disponibile in ${n} ${n === 1 ? 'negozio' : 'negozi'}, contando questo.` : 'Esaurito anche negli altri negozi.'} Riconosciuto dal nome: controlla che sia proprio lo stesso.</p>
+    <div class="list">${list.map(shopRow).join('')}</div></div>`;
+}
 function openProduct(p) {
   const w = watchOf(p);
   if (w) return openWatch(w);
   const L = openLayer('', { onClose: () => renderCurrent() });
   const hid = isHidden(p);
-  L.sheet.innerHTML = `${sheetHead('Prodotto')}${prodHead(p)}${watchFields(null, !p.available, p.price)}
+  L.sheet.innerHTML = `${sheetHead('Prodotto')}${prodHead(p)}${otherShopsHtml(p)}${watchFields(null, !p.available, p.price)}
     <div class="sheet-actions"><button class="btn ghost" id="wt-hide">${hid ? 'Mostra di nuovo' : 'Non mi interessa'}</button><button class="btn primary" id="wt-save">Avvisami</button></div>`;
+  L.sheet.addEventListener('click', (e) => {
+    const b = e.target.closest('.other-shops [data-prod]');
+    const q = b && shopByKey.get(b.dataset.prod);
+    if (q) closeLayer().then(() => openProduct(q));
+  });
   L.sheet.querySelector('#wt-hide').onclick = () => {
     setHidden(p, !hid);
     toast(hid ? 'Il prodotto è di nuovo visibile.' : 'Nascosto. Lo ritrovi con «Mostra nascosti».', hid ? undefined : { label: 'Annulla', run: () => { setHidden(p, false); renderCurrent(); } });
@@ -2665,7 +2726,7 @@ function openWatch(it) {
   const L = openLayer('', { onClose: () => renderCurrent() });
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
   const p = shopByKey.get(it.watch.shop + ':' + it.watch.pid);
-  L.sheet.innerHTML = `${sheetHead(it.name)}${prodHead(p, { img: it.watch.img, url: it.watch.url, name: it.name, shop: it.watch.shop })}${watchFields(it.watch.max, it.watch.back, p && p.price)}
+  L.sheet.innerHTML = `${sheetHead(it.name)}${prodHead(p, { img: it.watch.img, url: it.watch.url, name: it.name, shop: it.watch.shop })}${p ? otherShopsHtml(p) : ''}${watchFields(it.watch.max, it.watch.back, p && p.price)}
     <div class="field"><label for="wt-notes">Note</label><textarea id="wt-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>
     <div class="sheet-actions"><button class="btn danger" id="wt-del">Togli avviso</button><button class="btn ghost" id="wt-buy">L'ho comprato</button><button class="btn primary" data-close>Fatto</button></div>`;
   L.sheet.addEventListener('change', (e) => {
@@ -2677,6 +2738,11 @@ function openWatch(it) {
     if (e.target.id === 'wt-back') { it.watch = { ...it.watch, back: e.target.checked }; touch(); }
   });
   L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'wt-notes') { it.notes = e.target.value; touch(); } }, 400));
+  L.sheet.addEventListener('click', (e) => {
+    const b = e.target.closest('.other-shops [data-prod]');
+    const q = b && shopByKey.get(b.dataset.prod);
+    if (q) closeLayer().then(() => openProduct(q));
+  });
   L.sheet.querySelector('#wt-del').onclick = () => removeItem(it, true);
   L.sheet.querySelector('#wt-buy').onclick = () => {
     it.list = ''; it.paid = p && p.price != null ? Number(p.price) : null; it.date = localDate();
@@ -2755,9 +2821,9 @@ function dexGen(n) { let g = 0; for (let i = 0; i < DEX_GEN_START.length; i++) i
 /* Riga del Pokédex in cima alla collezione: quanti Pokémon diversi ci sono su 1.025. */
 function dexLine() {
   const taken = [...dexOwnedMap().keys()].filter((n) => n <= DEX_TOTAL).length;
-  // La barra mostra il cammino verso il prossimo traguardo (50, 100, 150…): si muove a ogni Pokémon nuovo.
+  // La barra si riempie con la percentuale del Pokédex; sotto, quanti ne mancano al prossimo traguardo (50, 100, 150…).
   const from = Math.floor(taken / DEX_STEP) * DEX_STEP, next = Math.min(DEX_TOTAL, from + DEX_STEP);
-  const step = taken >= DEX_TOTAL ? 100 : Math.round(((taken - from) / (next - from)) * 100);
+  const step = taken ? Math.max(1, (taken / DEX_TOTAL) * 100).toFixed(1) : 0;
   const goal = taken >= DEX_TOTAL ? 'Pokédex completo!' : `ancora ${next - taken} per arrivare a ${numFmt.format(next)}`;
   return `<button class="tot link dexline" id="tot-dex"><span class="row"><span>Pokédex</span><b>${numFmt.format(taken)} <small>su ${numFmt.format(DEX_TOTAL)}</small> ›</b></span><div class="bar"><i style="width:${step}%"></i></div><span class="goal">${goal}</span></button>`;
 }
@@ -2840,7 +2906,8 @@ function renderDex() {
   const have = dexOwnedMap();
   const taken = [...have.keys()].filter((n) => n <= DEX_TOTAL).length;
   const pct = Math.floor((taken / DEX_TOTAL) * 100);
-  $('dex-totals').innerHTML = `<div class="tot main"><b>${numFmt.format(taken)} su ${numFmt.format(DEX_TOTAL)}</b><span>Pokémon presi</span><div class="bar"><i style="width:${pct}%"></i></div></div>
+  const fill = taken ? Math.max(1, (taken / DEX_TOTAL) * 100) : 0;
+  $('dex-totals').innerHTML = `<div class="tot main"><b>${numFmt.format(taken)} su ${numFmt.format(DEX_TOTAL)}</b><span>Pokémon catturati</span><div class="bar"><i style="width:${fill.toFixed(1)}%"></i></div></div>
     <div class="tot"><b>${pct}%</b><span>completo</span></div>
     <div class="tot"><b>${numFmt.format(DEX_TOTAL - taken)}</b><span>mancanti</span></div>`;
   document.querySelectorAll('#dex-mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === dexF.mode));
@@ -3045,9 +3112,20 @@ function bindTilt(root) {
     const r = t.getBoundingClientRect();
     set(t, Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)));
   });
+  // Il tocco apre la carta grande sull'evento «click», che arriva dopo che il dito si è alzato:
+  // aprendola prima, sul telefono lo stesso tocco finiva sulla carta grande e la richiudeva subito.
+  let moved = 0;
+  root.addEventListener('pointerdown', () => { moved = 0; }, true);
+  root.addEventListener('pointermove', (e) => { if (start) moved = Math.max(moved, Math.hypot(e.clientX - start.x, e.clientY - start.y)); }, true);
+  root.addEventListener('click', (e) => {
+    const t = card(e);
+    if (!t || moved > 12) return;
+    const img = t.querySelector('img');
+    const src = (img && (img.currentSrc || img.src)) || '';
+    if (src) openZoom(src.replace(/\/(low|high)\.webp$/, '/high.webp'));
+  });
   const end = (e) => {
     const t = (start && start.t) || card(e);
-    if (start && e.type === 'pointerup' && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 8 && start.t.dataset.zoom) openZoom(start.t.dataset.zoom);
     start = null;
     if (t) reset(t);
   };
@@ -3057,11 +3135,13 @@ function bindTilt(root) {
   root.addEventListener('pointerout', (e) => { const t = card(e); if (t && !t.contains(e.relatedTarget) && !start) reset(t); });
 }
 /* La carta a tutto schermo, nella qualità migliore; un tocco la chiude. */
-function openZoom(img) {
+function openZoom(src) {
+  if (document.querySelector('.zoom')) return;
   const el = document.createElement('div');
   el.className = 'zoom';
-  el.innerHTML = `<img src="${esc(imgSrc(img, 'high'))}" alt="">`;
-  el.addEventListener('click', () => el.remove());
+  el.innerHTML = `<img src="${esc(src)}" alt=""><span class="zoom-x">Tocca per chiudere</span>`;
+  const at = Date.now();
+  el.addEventListener('click', () => { if (Date.now() - at > 350) el.remove(); });
   document.body.appendChild(el);
 }
 
