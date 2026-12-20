@@ -1,14 +1,14 @@
 /* PokeME · service worker: tiene sul telefono i file dell'app, così si apre anche senza rete e parte più veloce.
    - La pagina (index.html) si chiede prima alla rete (massimo 3 secondi), così gli aggiornamenti arrivano subito;
      senza rete, o se la rete è troppo lenta, si usa la copia salvata.
-   - Gli altri file dell'app hanno la versione nell'indirizzo (?v=22): si prendono dal telefono, e dalla rete solo la prima volta.
+   - Gli altri file dell'app hanno la versione nell'indirizzo (?v=23): si prendono dal telefono, e dalla rete solo la prima volta.
    - version.json, la collezione online (DR HUB) e il catalogo (TCGdex) non passano di qui.
    VERSION va cambiata insieme ad APP_VERSION in app.js: così il telefono scarica la nuova versione e butta la vecchia. */
-const VERSION = 22;
+const VERSION = 23;
 const CACHE = 'pokeme-' + VERSION;
 const V = '?v=' + VERSION;
 const SHELL = ['./', 'app.js' + V, 'cloud.js' + V, 'pokedex.js' + V, 'style.css' + V, 'vendor/supabase.min.js' + V,
-  'manifest.webmanifest' + V, 'icons/icon.svg' + V, 'icons/icon-180.png' + V, 'icons/icon-192.png' + V, 'icons/icon-512.png' + V];
+  'manifest.webmanifest' + V, 'icons/icon.svg' + V, 'icons/icon-180.png' + V, 'icons/icon-192.png' + V, 'icons/icon-512.png' + V, 'fonts/fredoka.woff2?v=1'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

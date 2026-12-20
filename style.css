@@ -485,3 +485,40 @@ img.img:not(.ld), img.cimg:not(.ld) { background: linear-gradient(100deg, #E6E4D
   .party .ball { display: none; }
   .big-card .tilt { transition: none; }
 }
+
+/* ===== v23 · grafica ===== */
+/* H · Carattere arrotondato per titoli e numeri grandi (Fredoka, licenza OFL in fonts/OFL.txt; salvato nell'app, funziona senza rete) */
+@font-face { font-family: 'Fredoka'; font-style: normal; font-weight: 500 700; font-display: swap; src: url('fonts/fredoka.woff2?v=1') format('woff2'); }
+:root { --font-title: 'Fredoka', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.top-title h1, h2, .sheet-head h2, .tot b, .empty b, .big-info .t b, .big-info .price, .party-msg b, .flash .t b, .session h2 { font-family: var(--font-title); font-weight: 600; letter-spacing: 0.1px; }
+.top-title h1 { font-size: 1.35rem; font-weight: 700; }
+
+/* E · Riepilogo: il valore in grande, il Pokédex con il prossimo traguardo */
+.totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.totals .tot.main { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 14px; border-width: 2px; }
+.totals .tot.main b { font-size: 1.9rem; line-height: 1.1; }
+.totals .tot.main span { text-align: right; }
+.totals .tot b { font-size: 1.25rem; }
+.dexline .row b { font-size: 1.15rem; }
+.dexline .row b small { font-family: system-ui, sans-serif; font-weight: 500; font-size: 0.78rem; color: var(--muted); }
+.dexline .bar { height: 8px; }
+.dexline .goal { display: block; margin-top: 4px; font-size: 0.76rem; color: var(--muted); }
+
+/* G · Movimento leggero: schermate che entrano, schede che salgono dal basso */
+.screen:not([hidden]) { animation: screenIn .2s ease-out; }
+@keyframes screenIn { from { opacity: .4; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.layer { animation: layerIn .2s ease-out; }
+@keyframes layerIn { from { background: rgba(20,20,20,0); } to { background: rgba(20,20,20,0.45); } }
+.layer .sheet { animation: sheetUp .26s cubic-bezier(.2,.8,.25,1); }
+@keyframes sheetUp { from { transform: translateY(40px); opacity: .6; } to { transform: none; opacity: 1; } }
+.seg button, .chip, nav.bottom button { transition: background-color .15s, color .15s, border-color .15s; }
+.tile:active .img { transform: scale(.97); transition: transform .08s; }
+
+/* I · Schermate vuote con una Pokéball disegnata */
+.empty:not([style]):has(> b)::before { content: ''; display: block; width: 64px; height: 64px; margin: 0 auto 12px; opacity: .85; background: no-repeat center / contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M4 32a28 28 0 0 1 56 0Z' fill='%23FCE7E1'/%3E%3Ccircle cx='32' cy='32' r='28' fill='none' stroke='%23141414' stroke-width='3.5'/%3E%3Cpath d='M4 32h18M42 32h18' stroke='%23141414' stroke-width='3.5'/%3E%3Ccircle cx='32' cy='32' r='9' fill='%23fff' stroke='%23141414' stroke-width='3.5'/%3E%3Ccircle cx='32' cy='32' r='3.5' fill='%23E3350D'/%3E%3C/svg%3E"); }
+.empty b { font-size: 1.15rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .screen:not([hidden]), .layer, .layer .sheet { animation: none; }
+  .tile:active .img { transform: none; }
+}

@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -752,12 +752,12 @@ function renderCollection() {
   const q = $('col-q').value.trim();
   if (!total) {
     empty.hidden = false;
-    empty.innerHTML = '<b>La collezione è vuota</b>Tocca «Aggiungi» in basso per inserire le prime carte.';
+    empty.innerHTML = '<b>Nessuna carta, per ora</b>Tocca «Aggiungi» in basso e cattura la prima.';
   } else if (!list.length) {
     empty.hidden = false;
     empty.innerHTML = q
       ? `<b>Non ce l'avete</b>Nessuna carta della collezione corrisponde a «${esc(q)}».<br><br><button class="btn primary" id="col-to-add">Cercala nel catalogo</button>`
-      : '<b>Nessuna carta con questi filtri</b>';
+      : '<b>Nessuna carta con questi filtri</b>Togli un filtro qui sopra per vederne di più.';
     const b = $('col-to-add');
     if (b) b.onclick = () => { $('add-q').value = q; add.set = null; showScreen('add'); runAddSearch(); };
   } else empty.hidden = true;
@@ -947,7 +947,7 @@ async function renderSets() {
       <span class="pic">${pic}</span>
       <span class="t"><b>${esc(setsLang === 'en' ? s.nameEn || s.name : s.name)}</b><span>${p.base} su ${s.official || '?'}${full ? ' · completa' : ''}${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</span><div class="bar"><i style="width:${Math.max(pct, p.base ? 1 : 0)}%"></i></div></span>
       <span class="r">${full ? 'Completa' : pct + '%'}</span></button>`;
-  }).join('') : `<p class="empty"><b>Nessuna espansione ancora</b>${setsLang === 'it' ? 'Le espansioni compaiono qui quando aggiungete le carte.' : `Qui compaiono le espansioni in cui avete carte in ${setsLang === 'en' ? 'inglese' : 'giapponese'}.`}</p>`)
+  }).join('') : `<p class="empty"><b>Nessuna espansione, per ora</b>${setsLang === 'it' ? 'Le espansioni compaiono qui quando aggiungete le carte.' : `Qui compaiono le espansioni in cui avete carte in ${setsLang === 'en' ? 'inglese' : 'giapponese'}.`}</p>`)
     + '<button class="btn ghost wide" id="sets-all">Sfoglia tutte le espansioni</button>';
 }
 /* Elenco di tutte le espansioni, divise per serie, dalla più recente. Serve per sfogliare e per scegliere. */
@@ -1332,8 +1332,8 @@ function renderWish() {
   const empty = $('wish-empty');
   empty.hidden = list.length > 0;
   empty.innerHTML = wishTab === 'wish'
-    ? '<b>Nessun desiderio</b>Carte: da Espansioni toccate una carta mancante e scegliete «Nei desideri». Sigillati: in Negozi toccate un prodotto e scegliete «Avvisami».'
-    : '<b>Nessuna carta negli scambi</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
+    ? '<b>Nessun desiderio, per ora</b>Carte: da Espansioni toccate una carta mancante e scegliete «Nei desideri». Sigillati: in Negozi toccate un prodotto e scegliete «Avvisami».'
+    : '<b>Niente da scambiare, per ora</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
 }
 
 /* ================= RINFUSA =================
@@ -2282,7 +2282,7 @@ function renderSealedList() {
   const q = $('col-q').value.trim();
   empty.hidden = list.length > 0;
   empty.innerHTML = !sealedAll().length
-    ? '<b>Nessun sigillato ancora</b>Tocca «Aggiungi» in basso e scegli «Sigillati».'
+    ? '<b>Nessun sigillato, per ora</b>Tocca «Aggiungi» in basso e scegli «Sigillati».'
     : q ? `<b>Nessun sigillato corrisponde a «${esc(q)}»</b>` : '<b>Nessun sigillato con questi filtri</b>';
   const act = [];
   if (sF.type) act.push(['type', SEALED_LABEL[sF.type]]);
@@ -2755,8 +2755,11 @@ function dexGen(n) { let g = 0; for (let i = 0; i < DEX_GEN_START.length; i++) i
 /* Riga del Pokédex in cima alla collezione: quanti Pokémon diversi ci sono su 1.025. */
 function dexLine() {
   const taken = [...dexOwnedMap().keys()].filter((n) => n <= DEX_TOTAL).length;
-  const pct = Math.floor((taken / DEX_TOTAL) * 100);
-  return `<button class="tot link dexline" id="tot-dex"><span class="row"><span>Pokédex</span><b>${numFmt.format(taken)} su ${numFmt.format(DEX_TOTAL)} ›</b></span><div class="bar"><i style="width:${pct}%"></i></div></button>`;
+  // La barra mostra il cammino verso il prossimo traguardo (50, 100, 150…): si muove a ogni Pokémon nuovo.
+  const from = Math.floor(taken / DEX_STEP) * DEX_STEP, next = Math.min(DEX_TOTAL, from + DEX_STEP);
+  const step = taken >= DEX_TOTAL ? 100 : Math.round(((taken - from) / (next - from)) * 100);
+  const goal = taken >= DEX_TOTAL ? 'Pokédex completo!' : `ancora ${next - taken} per arrivare a ${numFmt.format(next)}`;
+  return `<button class="tot link dexline" id="tot-dex"><span class="row"><span>Pokédex</span><b>${numFmt.format(taken)} <small>su ${numFmt.format(DEX_TOTAL)}</small> ›</b></span><div class="bar"><i style="width:${step}%"></i></div><span class="goal">${goal}</span></button>`;
 }
 function dexOwnedMap() {
   const m = new Map();
@@ -2854,7 +2857,7 @@ function renderDex() {
   const empty = $('dex-empty');
   empty.hidden = out.length > 0;
   empty.innerHTML = dexF.mode === 'have' && !taken
-    ? '<b>Nessun Pokémon ancora</b>Le carte che aggiungete compaiono qui da sole. Le carte appena inserite servono qualche secondo per trovare il loro numero.'
+    ? '<b>Il Pokédex è ancora vuoto</b>Le carte che aggiungete compaiono qui da sole. Le carte appena inserite servono qualche secondo per trovare il loro numero.'
     : '<b>Nessun Pokémon trovato</b>Prova un altro nome o numero.';
   // Immagini grigie dei mancanti, solo quando sono sullo schermo
   if (dexImgObserver) dexImgObserver.disconnect();
