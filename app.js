@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 17;
+const APP_VERSION = 18;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1327,7 +1327,7 @@ async function classicRead(x) {
   if (!d) return null;
   const s = setInfo(CLASSIC_SET) || { id: CLASSIC_SET, name: 'Collezione Classica del 30°', order: 0 };
   const n = normName(x.nome);
-  const nameOk = (c) => !n || ((m) => m && (m === n || m.startsWith(n) || n.startsWith(m)))(normName(c.name));
+  const nameOk = (c) => !n || sameName(normName(c.name), n);
   // Prima il numero originale (e il totale, se letto): basta da solo, anche se il nome è scritto in un'altra lingua.
   const t = x.totale ? parseInt(String(x.totale).replace(/\D/g, ''), 10) : 0;
   let L = d.cards.filter((c) => { const k = CLASSIC.get(c.id); return k && x.numero && normNum(k.num) === normNum(x.numero) && (!t || k.tot === t); });
@@ -1343,10 +1343,19 @@ async function findInSet(setId, num) {
 /* Da un testo («MEW 25», «25/165», «SWSH151», nome) alla carta del catalogo.
    → { one: {c, setId} } · { many: [{c, s}] } · { none: messaggio }. «name» (dalla foto) aiuta a scegliere tra più espansioni. */
 const normName = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+/* Stesso nome? Uguale, oppure uno è l'inizio dell'altro («Charizard» e «Charizard ex»), ma con almeno 3 lettere:
+   così la carta «N» non passa per «Ninetales». Le forme regionali valgono in italiano e in inglese («Exeggutor di Alola» = «Alolan Exeggutor»). */
+const REGIONI = { alola: 'alolan', galar: 'galarian', hisui: 'hisuian', paldea: 'paldean' };
+function sameName(a, b) {
+  const one = (x, y) => !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 3 && (x.startsWith(y) || y.startsWith(x))));
+  if (one(a, b)) return true;
+  const en = (x) => { const m = String(x).match(/^(.+?)di(alola|galar|hisui|paldea)(.*)$/); return m ? REGIONI[m[2]] + m[1] + m[3] : x; };
+  return one(en(a), en(b));
+}
 function byName(found, name) {
   const n = normName(name);
   if (!n || found.length < 2) return found;
-  const f = found.filter(({ c }) => { const m = normName(c.name); return m && (m === n || m.startsWith(n) || n.startsWith(m)); });
+  const f = found.filter(({ c }) => sameName(normName(c.name), n));
   return f.length ? f : found;
 }
 async function resolveCard(q, opts = {}) {
@@ -1472,7 +1481,7 @@ function bulkUndo() {
   $('bz-in').focus();
 }
 /* Fine mucchio: le carte divise per espansione, per separarle fisicamente. */
-function openBulkSummary() {
+function openBulkSummary(openSet) {
   const by = new Map();
   for (const e of rz.session) { if (!by.has(e.setId)) by.set(e.setId, []); by.get(e.setId).push(e); }
   const rows = [...by.entries()].map(([id, list]) => ({ id, s: setInfo(id) || { id, name: id, order: -1 }, list })).sort((a, b) => b.s.order - a.s.order);
@@ -1482,13 +1491,33 @@ function openBulkSummary() {
     const cnt = new Map();
     for (const e of list) cnt.set(e.id, (cnt.get(e.id) || 0) + 1);
     const items = [...cnt.keys()].map((id) => state.items.find((i) => i.id === id)).filter(Boolean).sort((x, y) => numSort(x.n, y.n));
-    return `<div class="grid bz-cards">${items.map((it) => `<button class="tile" data-bzitem="${esc(it.id)}">${imgTag(it.img, 'img', 'low', it.name)}<div class="cap"><b>${esc(it.name)}</b><span>${esc(it.n)} · ${esc(VARIANTS[it.variant] || it.variant)}</span><span>${cnt.get(it.id) > 1 ? '×' + cnt.get(it.id) + ' in questo mucchio' : ''}</span></div></button>`).join('')}</div>`;
+    return `<div class="grid bz-cards">${items.map((it) => `<div class="bz-card"><button class="tile" data-bzitem="${esc(it.id)}">${imgTag(it.img, 'img', 'low', it.name)}<div class="cap"><b>${esc(it.name)}</b><span>${esc(it.n)} · ${esc(VARIANTS[it.variant] || it.variant)}</span><span>${cnt.get(it.id) > 1 ? '×' + cnt.get(it.id) + ' in questo mucchio' : ''}</span></div></button><button class="bz-del" data-bzdel="${esc(it.id)}">Togli</button></div>`).join('')}</div>`;
   };
   const L = openLayer(`${sheetHead('Fine mucchio')}
-    <p class="hint">${tot} ${tot === 1 ? 'carta' : 'carte'} in ${rows.length} ${rows.length === 1 ? 'espansione' : 'espansioni'}. Tocca un'espansione per vederne le carte.</p>
+    <p class="hint">${tot} ${tot === 1 ? 'carta' : 'carte'} in ${rows.length} ${rows.length === 1 ? 'espansione' : 'espansioni'}. Tocca un'espansione per vederne le carte; con «Togli» ne levi una sbagliata.</p>
     <div class="list">${rows.map(({ id, s, list }) => `<button class="lrow" data-bzset="${esc(id)}">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${[...new Set(list.map((e) => e.n))].sort(numSort).map(esc).join(', ')}</span></span><span class="r">${list.length}</span></button><div class="bz-open" data-bzbox="${esc(id)}" hidden></div>`).join('')}</div>
     <div class="sheet-actions"><button class="btn ghost" data-close>Continua il mucchio</button><button class="btn primary" id="bz-new">Nuovo mucchio</button></div>`, { full: true });
   L.sheet.addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-bzdel]');
+    if (del) {
+      // Toglie una copia entrata in questo mucchio (se era l'unica, la carta esce dalla collezione). «Annulla» la rimette.
+      const it = state.items.find((i) => i.id === del.dataset.bzdel);
+      if (!it) return;
+      const copy = { ...it }, k = rz.session.map((x) => x.id).lastIndexOf(it.id), entry = rz.session[k];
+      const setId = entry ? entry.setId : it.setId;
+      undoBulkItem(it.id);
+      await closeLayer();
+      openBulkSummary(rz.session.some((x) => x.setId === setId) ? setId : null);
+      renderBulk();
+      toast(`Tolta: ${it.name} ${it.n}`, { label: 'Annulla', run: async () => {
+        const now = state.items.find((i) => i.id === copy.id);
+        if (now) { now.qty = (now.qty || 1) + 1; now.updatedAt = Date.now(); } else state.items.push({ ...copy, updatedAt: Date.now() });
+        if (entry) rz.session.splice(Math.min(k, rz.session.length), 0, entry);
+        saveState(); saveBulkSession(); renderTotals(); renderBulk();
+        if (document.querySelector('.layer [data-bzset]')) { await closeLayer(); openBulkSummary(setId); }
+      } });
+      return;
+    }
     const row = e.target.closest('[data-bzset]'), card = e.target.closest('[data-bzitem]');
     if (row) {
       const box = L.sheet.querySelector(`[data-bzbox="${CSS.escape(row.dataset.bzset)}"]`);
@@ -1507,6 +1536,7 @@ function openBulkSummary() {
     renderAdd();
     toast('Pronto per un nuovo mucchio.');
   });
+  if (openSet) { const r = L.sheet.querySelector(`[data-bzset="${CSS.escape(openSet)}"]`); if (r) r.click(); }
 }
 function bindBulk() {
   $('card-mode').addEventListener('click', (e) => {
@@ -1653,7 +1683,7 @@ const readLabel = (x) => [x.nome, x.promo || [x.codice, x.numero && x.totale ? `
 function readMatches(x, c, setId) {
   if (x.nome) {
     const a = normName(x.nome), b = normName(c.name);
-    if (!a || !b || !(a === b || a.startsWith(b) || b.startsWith(a))) return false;
+    if (!sameName(a, b)) return false;
   }
   if (x.totale && !x.promo) {
     const s = setInfo(setId) || {}, t = parseInt(String(x.totale).replace(/\D/g, ''), 10);
@@ -1679,16 +1709,33 @@ async function byNameInSet(x) {
   for (const id of ids) {
     let d = null;
     try { d = await setCards(catLang('x'), id); } catch (e) { d = null; }
-    for (const c of (d && d.cards) || []) { const m = normName(c.name); if (m && n && (m === n || m.startsWith(n) || n.startsWith(m))) found.push({ c, s: ix.byId.get(id) || { id, name: id } }); }
+    for (const c of (d && d.cards) || []) if (sameName(normName(c.name), n)) found.push({ c, s: ix.byId.get(id) || { id, name: id } });
   }
   if (found.length === 1) return { one: { c: found[0].c, setId: found[0].s.id }, ok: true };
   return found.length ? { many: found.slice(0, 30) } : null;
+}
+/* Promo con il numero sbagliato o la sigla scambiata (una MEP letta «SVP»): si cerca il nome tra le promo Black Star.
+   Entra da sola solo se la lettura era sicura e nella sigla letta c'è un solo Pokémon con quel nome; altrimenti si sceglie. */
+async function promoByName(x) {
+  if (!x.promo || !x.nome) return null;
+  const m = String(x.promo).replace(/[\s-]+/g, '').match(/^(swsh|hgss|svp|mep|sm|xy|bw|dp)/i);
+  if (!m) return null;
+  const pre = m[1].toLowerCase(), read = pre === 'svp' || pre === 'mep' ? pre : pre + 'p';
+  await loadIndex('x');
+  const n = normName(x.nome), found = [];
+  for (const id of [...new Set([read, 'mep', 'svp'])]) {
+    const d = await setCards(catLang('x'), id).catch(() => null);
+    for (const c of (d && d.cards) || []) if (sameName(normName(c.name), n)) found.push({ c, s: setInfo(id) || { id, name: id } });
+  }
+  const same = found.filter((f) => f.s.id === read);
+  if (x.sicura && same.length === 1) return { one: { c: same[0].c, setId: read }, ok: true };
+  return found.length ? { many: [...same, ...found.filter((f) => f.s.id !== read)].slice(0, 30) } : null;
 }
 /* → { one, ok } (ok = confermata dal catalogo) · { many } · { none } */
 async function resolveRead(x) {
   if (x.lingua === 'ja') return { none: 'Carta giapponese: per ora si aggiunge da «Per espansione».' };
   if (x.classica) { const r = await classicRead(x).catch(() => null); if (r) return r; }
-  let best = null;
+  let best = null, wrong = null;
   for (const q of readQueries(x)) {
     let r;
     try { r = await resolveCard(q, { name: x.nome, num: x.numero }); } catch (e) { r = null; }
@@ -1697,17 +1744,18 @@ async function resolveRead(x) {
       const twin = !x.classica && r.one.setId !== CLASSIC_SET && x.numero && x.totale ? await classicByNumber(x.numero, x.totale).catch(() => []) : [];
       if (twin.length && readMatches(x, r.one.c, r.one.setId)) return { many: [{ c: r.one.c, s: setInfo(r.one.setId) || { id: r.one.setId, name: r.one.setId } }, ...twin] };
       if (readMatches(x, r.one.c, r.one.setId)) return { ...r, ok: true };
-      if (!best || !best.many) best = { many: [{ c: r.one.c, s: setInfo(r.one.setId) || { id: r.one.setId, name: r.one.setId } }] };
+      // Numero trovato ma nome diverso: vale solo se non c'è niente di meglio (per esempio le carte con quel nome).
+      if (!wrong) wrong = { many: [{ c: r.one.c, s: setInfo(r.one.setId) || { id: r.one.setId, name: r.one.setId } }] };
       continue;
     }
     if (r.many && (!best || !best.many)) best = r;
     else if (!best) best = r;
   }
-  const inSet = await byNameInSet(x).catch(() => null);
+  const inSet = (await byNameInSet(x).catch(() => null)) || (await promoByName(x).catch(() => null));
   if (inSet && inSet.one) return inSet;
   // Le scelte con lo stesso nome nell'espansione letta valgono più di quelle trovate solo per numero.
   if (inSet && inSet.many) best = inSet;
-  return best || { none: 'Non trovata nel catalogo.' };
+  return best || wrong || { none: 'Non trovata nel catalogo.' };
 }
 async function shoot(b64) {
   const album = Array.isArray(b64);

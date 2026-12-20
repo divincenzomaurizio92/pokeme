@@ -372,3 +372,8 @@ button.tot.link b { color: var(--red); }
 
 /* v17 · Collezione Classica del 30°: immagine dell'originale con il bordo dorato */
 img.classic-img { outline: 3px solid #d4a72c; outline-offset: -3px; }
+
+/* v18 · Fine mucchio: «Togli» sotto ogni carta */
+.bz-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bz-del { border: 1px solid var(--line); background: var(--card); color: var(--red-dark); border-radius: 8px; padding: 6px 0; font: inherit; font-size: 13px; font-weight: 600; }
+.bz-del:active { background: var(--red-soft); }
