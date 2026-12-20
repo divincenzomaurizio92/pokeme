@@ -593,3 +593,6 @@ small.muted { color: var(--muted); font-weight: 400; }
 .maxmark { font-style: normal; font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
 .maxmark.ok { color: var(--good); font-weight: 700; }
 .field .hint b.ok { color: var(--good); }
+h3.sub { font-size: 0.95rem; margin: 18px 0 2px; }
+#trade-share { margin: 0 0 12px; }
+#cloud-backups .place-row .t { flex: 1; }

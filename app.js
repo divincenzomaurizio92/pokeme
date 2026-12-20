@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1349,12 +1349,35 @@ function renderWish() {
   for (const it of list) value += (isSealed(it) ? wishPrice(it) : itemValue(it)) || 0;
   const wishN = list.reduce((s, i) => s + (wishTab === 'wish' ? 1 : i.qty || 1), 0);
   $('wish-totals').innerHTML = list.length ? `<div class="tot main"><b>${money(value)}</b><span>${wishTab === 'wish' ? 'per prendere tutto' : 'valore'}</span></div><div class="tot"><b>${numFmt.format(wishN)}</b><span>${wishTab === 'wish' ? (wishN === 1 ? 'desiderio' : 'desideri') : wishN === 1 ? 'carta' : 'carte'}</span></div>` : '';
+  $('trade-share').hidden = !(wishTab === 'trade' && list.length);
   $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : tileHtml(it, wishTab === 'wish' ? wishMark(it) : ''))).join('');
   const empty = $('wish-empty');
   empty.hidden = list.length > 0;
   empty.innerHTML = wishTab === 'wish'
     ? '<b>Nessun desiderio, per ora</b>Carte: da Espansioni toccate una carta mancante e scegliete «Nei desideri». Sigillati: in Negozi toccate un prodotto e scegliete «Avvisami».'
     : '<b>Niente da scambiare, per ora</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
+}
+
+/* Scambi: un messaggio con l'elenco delle carte da scambiare, da incollare su WhatsApp o Telegram. */
+function tradeText() {
+  const list = owned().filter((i) => i.trade && !isSealed(i)).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  let tot = 0;
+  const rows = list.map((it) => {
+    const s = setInfo(it.setId), v = itemValue(it);
+    if (v != null) tot += v;
+    const extra = [it.cond, it.lang !== 'it' ? LANGS[it.lang] : '', it.variant !== 'normal' ? VARIANTS[it.variant] || '' : '', (it.qty || 1) > 1 ? '×' + it.qty : ''].filter(Boolean).join(' · ');
+    return `• ${it.name} — ${setNameOf(it)} ${it.n}${s && s.official ? '/' + s.official : ''} · ${extra}${v != null ? ' · ' + money(unitValue(it)) : ''}`;
+  });
+  const n = list.reduce((s, i) => s + (i.qty || 1), 0);
+  return `Carte da scambiare (${n}):\n\n${rows.join('\n')}\n\nValore Cardmarket in tutto: ${money(tot)}`;
+}
+async function shareTrade() {
+  const text = tradeText();
+  if (navigator.share) {
+    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(text); toast('Elenco copiato: incollalo nella chat.'); }
+  catch (e) { download(`PokeME scambi ${today()}.txt`, text, 'text/plain'); }
 }
 
 /* ================= RINFUSA =================
@@ -3195,6 +3218,7 @@ function saveBinders() { state.binders.at = Date.now(); saveState(); renderBinde
 function renderMore() {
   renderScanStats();
   renderOpenings();
+  renderCloudBackups();
   const counts = new Map();
   for (const it of state.items) if (it.place) counts.set(it.place, (counts.get(it.place) || 0) + (it.qty || 1));
   $('places-list').innerHTML = state.places.length
@@ -3257,14 +3281,18 @@ function backupCsv() {
 async function restoreBackup(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch (e) { return toast('Il file non è un backup di PokeME.'); }
+  mergeBackup(data);
+}
+function mergeBackup(data, ask) {
   if (!data || data.app !== 'PokeME' || !Array.isArray(data.items)) return toast('Il file non è un backup di PokeME.');
-  if (!window.confirm(`Il backup contiene ${data.items.length} schede. Le unisco alla collezione? Per le schede presenti in entrambi vince la versione modificata per ultima.`)) return;
+  if (!window.confirm(ask || `Il backup contiene ${data.items.length} schede. Le unisco alla collezione? Per le schede presenti in entrambi vince la versione modificata per ultima.`)) return;
   const byId = new Map(state.items.map((i) => [i.id, i]));
   let added = 0, updated = 0;
   for (const it of data.items) {
     if (!it || !it.id || (!it.card && !isSealed(it))) continue;
     const ex = byId.get(it.id);
-    if (!ex) { state.items.push(it); added++; } else if ((it.updatedAt || 0) > (ex.updatedAt || 0)) { Object.assign(ex, it); updated++; }
+    // Una scheda che torna indietro è «modificata adesso», così vale anche sull'altro telefono.
+    if (!ex) { it.updatedAt = Date.now(); state.items.push(it); added++; } else if ((it.updatedAt || 0) > (ex.updatedAt || 0)) { Object.assign(ex, it); updated++; }
   }
   for (const p of data.places || []) if (typeof p === 'string' && !state.places.includes(p)) state.places.push(p);
   if (data.binders && Array.isArray(data.binders.list) && (data.binders.at || 0) > (state.binders.at || 0)) state.binders = data.binders;
@@ -3275,6 +3303,30 @@ async function restoreBackup(file) {
   renderCurrent();
   toast(`Ripristino fatto: ${added} schede aggiunte, ${updated} aggiornate.`);
 }
+
+/* Copie della domenica (pokemon_backups su DR HUB): elenco, scarica, ripristina. */
+async function renderCloudBackups() {
+  const box = $('cloud-backups');
+  if (!box) return;
+  if (!cloudUser || !cloud.col) { box.innerHTML = '<p class="hint">Servono l\'accesso e la collezione online.</p>'; return; }
+  const { data, error } = await sb.from('pokemon_backups').select('id,day,items').eq('collection_id', cloud.col).order('day', { ascending: false });
+  if (error) { box.innerHTML = '<p class="hint">Non riesco a leggere le copie: riprova con la connessione.</p>'; return; }
+  box.innerHTML = data.length ? `<div class="list">${data.map((b) => `<div class="place-row"><span class="t">${dateIt(b.day)}<span>${numFmt.format(b.items)} schede</span></span><button class="btn ghost small" data-bkdl="${b.id}">Scarica</button><button class="btn ghost small" data-bkre="${b.id}">Ripristina</button></div>`).join('')}</div>`
+    : '<p class="hint">Nessuna copia ancora: la prima arriva domenica mattina.</p>';
+}
+async function cloudBackup(id) {
+  const { data, error } = await sb.from('pokemon_backups').select('day,data').eq('id', id).single();
+  if (error || !data) { toast('Non riesco a scaricare la copia: riprova con la connessione.'); return null; }
+  return data;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-bkdl],[data-bkre]');
+  if (!b) return;
+  const c = await cloudBackup(Number(b.dataset.bkdl || b.dataset.bkre));
+  if (!c) return;
+  if (b.dataset.bkdl) download(`PokeME copia del ${c.day}.json`, JSON.stringify(c.data, null, 1), 'application/json');
+  else mergeBackup(c.data, `Ripristino la copia del ${dateIt(c.day)} (${c.data.items.length} schede)? Tornano le carte cancellate dopo quel giorno; quelle aggiunte o cambiate dopo restano come sono.`);
+});
 
 /* ================= ANDAMENTO DEL VALORE =================
    Ogni notte DR HUB (funzione pokemon-valore) salva il valore della collezione in pokemon_value_history.
@@ -3677,6 +3729,7 @@ function bind() {
   $('binders-list').addEventListener('click', (e) => { const d = e.target.closest('[data-bdel]'); if (d) { state.binders.list.splice(Number(d.dataset.bdel), 1); saveBinders(); } });
   $('prices-now').onclick = () => { if (!navigator.onLine) return toast('Serve la connessione.'); refreshPrices(true); };
   $('backup-json').onclick = backupJson;
+  $('trade-share').onclick = shareTrade;
   $('backup-csv').onclick = backupCsv;
   $('backup-restore').onclick = () => $('backup-file').click();
   $('backup-file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });

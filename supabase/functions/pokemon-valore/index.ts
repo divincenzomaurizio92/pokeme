@@ -4,8 +4,9 @@
 //    (carte con i prezzi Cardmarket da TCGdex, come nell'app; sigillati dai negozi collegati, poi valore scritto a mano, poi prezzo pagato)
 //    e avvisi sulle carte (in pokemon_alerts: le manda pokemon-negozi, di notte restano per le 8), al massimo uno per carta a settimana:
 //    📈 salita molto, 📉 crollata (solo carte da almeno 10 €), 🎯 desiderio sotto il prezzo massimo scritto nell'app;
+//  · la domenica dalle 5: la copia di sicurezza di carte, sigillati e impostazioni in pokemon_backups (si tengono le ultime 8);
 //  · la domenica dalle 20: il riepilogo della settimana su Telegram (carte, Pokémon nuovi, valore, carte salite, offerte dei negozi).
-// Body facoltativo: {"forza": "notte"} o {"forza": "domenica"} per provarle subito; {"prova": true} con "forza" → risponde senza salvare né mandare.
+// Body facoltativo: {"forza": "notte"}, {"forza": "copia"} o {"forza": "domenica"} per provarle subito; {"prova": true} con "forza" → risponde senza salvare né mandare.
 const SB = Deno.env.get("SUPABASE_URL")!, SK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const H = { apikey: SK, Authorization: `Bearer ${SK}`, "Content-Type": "application/json" };
 async function db(path: string, init: RequestInit = {}) {
@@ -152,6 +153,21 @@ async function night(col: string, day: string, dry: boolean) {
   return { carte: row.cards, prezzi: Object.keys(prices).length, valore_carte: row.value_cards, valore_sigillati: row.value_sealed, pokedex: row.dex, salite: rises, scese: falls, desideri: wished };
 }
 
+// ---------- Domenica mattina: la copia di sicurezza ----------
+const KEEP_BACKUPS = 8;
+async function backup(col: string, day: string, dry: boolean) {
+  const items = await allItems(col);
+  const settings = (await db(`pokemon_collections?select=settings&id=eq.${col}`))?.[0]?.settings || {};
+  const data = { app: "PokeME", version: 0, exportedAt: new Date().toISOString(), copia: day, items,
+    places: settings.places || [], binders: settings.binders || {}, hidden: settings.hidden || {}, openings: settings.openings || {} };
+  if (dry) return { schede: items.length, kb: Math.round(JSON.stringify(data).length / 1024) };
+  await db("pokemon_backups?on_conflict=collection_id,day", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify([{ collection_id: col, day, items: items.length, data }]) });
+  const old = (await db(`pokemon_backups?select=id&collection_id=eq.${col}&order=day.desc&offset=${KEEP_BACKUPS}`)) || [];
+  if (old.length) await db(`pokemon_backups?id=in.(${old.map((r: any) => r.id).join(",")})`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+  return { schede: items.length, tolte: old.length };
+}
+
 // ---------- Domenica sera: il riepilogo della settimana ----------
 async function sunday(col: string, day: string, dry: boolean) {
   const items = await allItems(col);
@@ -237,6 +253,10 @@ Deno.serve(async (req) => {
     try {
       const doneToday = (await db(`pokemon_value_history?select=day&collection_id=eq.${col}&day=eq.${day}`))?.length;
       if (b?.forza === "notte" || (hour >= 5 && !doneToday && !b?.forza)) res.notte = await night(col, day, dry);
+      if (b?.forza === "copia" || (!b?.forza && isSunday && hour >= 5)) {
+        const done = (await db(`pokemon_backups?select=id&collection_id=eq.${col}&day=eq.${day}`))?.length;
+        if (!done || b?.forza === "copia") res.copia = await backup(col, day, dry);
+      }
       if (b?.forza === "domenica" || (!b?.forza && isSunday && hour >= 20)) {
         const sentWeek = (await db(`pokemon_alerts?select=id&dedupe_key=eq.${encodeURIComponent(`week:${col}:${day}`)}`))?.length;
         if (!sentWeek || b?.forza === "domenica") res.domenica = await sunday(col, day, dry);

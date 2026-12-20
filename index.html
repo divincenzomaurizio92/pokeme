@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PokeME">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.webmanifest?v=26">
-<link rel="icon" href="icons/icon.svg?v=26" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon-180.png?v=26">
+<link rel="manifest" href="manifest.webmanifest?v=27">
+<link rel="icon" href="icons/icon.svg?v=27" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=27">
 <link rel="preconnect" href="https://api.tcgdex.net">
 <link rel="preconnect" href="https://assets.tcgdex.net">
-<link rel="stylesheet" href="style.css?v=26">
+<link rel="stylesheet" href="style.css?v=27">
 </head>
 <body>
 <div class="save-warning" id="save-warning" role="alert" hidden>Le ultime modifiche non sono salvate sul telefono. Scarica un backup da Altro.</div>
@@ -117,6 +117,7 @@
   <section class="screen" id="screen-wish" hidden>
     <div class="seg col-tabs"><button data-t="collection">Collezione</button><button data-t="wish">Desideri</button><button data-t="trade">Scambi</button></div>
     <div class="totals" id="wish-totals"></div>
+    <button class="btn ghost wide" id="trade-share" hidden>Manda l'elenco degli scambi</button>
     <div class="grid" id="wish-grid"></div>
     <div class="empty" id="wish-empty" hidden></div>
   </section>
@@ -164,6 +165,9 @@
       <button class="btn ghost wide" id="backup-csv">Scarica per Excel</button>
       <button class="btn ghost wide" id="backup-restore">Ripristina da un backup</button>
       <input type="file" id="backup-file" accept=".json,application/json" hidden>
+      <h3 class="sub">Copie della domenica</h3>
+      <p class="hint">Ogni domenica mattina DR HUB salva da solo una copia di tutta la collezione. Si tengono le ultime 8 settimane.</p>
+      <div id="cloud-backups"></div>
     </div>
     <p class="hint center" id="app-version"></p>
   </section>
@@ -179,9 +183,9 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/supabase.min.js?v=26"></script>
-<script src="pokedex.js?v=26"></script>
-<script src="app.js?v=26"></script>
-<script src="cloud.js?v=26"></script>
+<script src="vendor/supabase.min.js?v=27"></script>
+<script src="pokedex.js?v=27"></script>
+<script src="app.js?v=27"></script>
+<script src="cloud.js?v=27"></script>
 </body>
 </html>
