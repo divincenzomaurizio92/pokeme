@@ -347,3 +347,6 @@ button.tot.link b { color: var(--red); }
 .tile img.shop-img { object-fit: contain; background: #fff; }
 .big-card img.shop-big { object-fit: contain; background: #fff; }
 .lrow.static .mini-btn { flex: none; }
+
+/* Nascosti (v14) */
+.shop-row.hid { opacity: 0.5; }

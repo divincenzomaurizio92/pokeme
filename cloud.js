@@ -147,9 +147,14 @@ async function syncPlaces() {
   const RB = remoteSettings.binders && Array.isArray(remoteSettings.binders.list) ? remoteSettings.binders : null;
   const binders = RB && (RB.at || 0) > (state.binders.at || 0) ? RB : state.binders;
   if (binders !== state.binders) { state.binders = binders; localChanged = true; }
+  // Prodotti nascosti nei Negozi: per ogni prodotto vince l'ultima modifica.
+  const RH = remoteSettings.hidden && typeof remoteSettings.hidden === 'object' ? remoteSettings.hidden : {};
+  const hidden = { ...RH };
+  for (const [k, v] of Object.entries(state.hidden || {})) if (v && (!hidden[k] || (v.at || 0) > (hidden[k].at || 0))) hidden[k] = v;
+  if (JSON.stringify(hidden) !== JSON.stringify(state.hidden || {})) { state.hidden = hidden; localChanged = true; }
   if (localChanged) persistState();
-  if (!R || JSON.stringify(merged) !== JSON.stringify(R) || JSON.stringify(binders) !== JSON.stringify(RB)) {
-    const { error: e2 } = await sb.from('pokemon_collections').update({ settings: { ...remoteSettings, places: merged, binders } }).eq('id', cloud.col);
+  if (!R || JSON.stringify(merged) !== JSON.stringify(R) || JSON.stringify(binders) !== JSON.stringify(RB) || JSON.stringify(hidden) !== JSON.stringify(RH)) {
+    const { error: e2 } = await sb.from('pokemon_collections').update({ settings: { ...remoteSettings, places: merged, binders, hidden } }).eq('id', cloud.col);
     if (e2) throw e2;
   }
   cloud.placesBase = [...merged];

@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 13;
+const APP_VERSION = 14;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -83,7 +83,7 @@ const STORAGE_KEY = 'pokeme.v1';
 let idb = null, persistOk = true, persistBusy = null, persistAgain = false;
 let stateReadyResolve;
 const stateReady = new Promise((r) => { stateReadyResolve = r; });
-let state = { items: [], places: [], binders: { list: [], at: 0 } };
+let state = { items: [], places: [], binders: { list: [], at: 0 }, hidden: {} }; // hidden: «negozio:id» → { h: nascosto sì/no, at }
 let prices = {}; // id carta → { t, a, th, ah, at }
 
 function idbOpen() {
@@ -143,6 +143,7 @@ async function loadStateAsync() {
       state.items = Array.isArray(data.items) ? data.items : [];
       state.places = Array.isArray(data.places) ? data.places : [];
       if (data.binders && Array.isArray(data.binders.list)) state.binders = data.binders;
+      if (data.hidden && typeof data.hidden === 'object') state.hidden = data.hidden;
     }
   } catch (e) { console.warn('[PokeME] lettura dei dati', e); }
   const p = idb ? await idbGet('kv', 'prices') : null;
@@ -1991,7 +1992,10 @@ const SHOP_LANG = { it: 'ITA', ja: 'JAP', en: 'ENG', zh: 'CIN', ko: 'COR' };
 const SHOP_KINDS = [['sealed', 'Sigillati'], ['etb', 'ETB'], ['box', 'Box'], ['pack', 'Bustine'], ['blister', 'Blister'], ['tin', 'Tin'], ['premium', 'Premium'], ['', 'Tutto']];
 const SHOP_SEALED = ['box', 'etb', 'pack', 'blister', 'tin', 'premium'];
 let shopProds = null, shopAt = 0, shopLoading = null, shopByKey = new Map(), shopFirst = {};
-let shF = { lang: pref('shopLang', 'it'), kind: 'sealed', shop: '', avail: pref('shopAvail', false), sort: 'new' };
+let shF = { lang: pref('shopLang', 'it'), kind: 'sealed', shop: '', avail: pref('shopAvail', false), sort: 'new', hidden: false };
+/* Prodotti nascosti con «Non mi interessa»: condivisi con la collezione (impostazioni), vince l'ultima modifica per prodotto. */
+const isHidden = (p) => { const h = state.hidden[shopKey(p)]; return Boolean(h && h.h); };
+function setHidden(p, h) { state.hidden[shopKey(p)] = { h, at: Date.now() }; saveState(); }
 let shLimit = 60;
 const shopKey = (p) => p.shop + ':' + p.pid;
 const normTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -2045,6 +2049,7 @@ function shopList() {
     if (shF.kind === 'sealed' ? !SHOP_SEALED.includes(p.kind) : shF.kind && p.kind !== shF.kind) return false;
     if (shF.shop && p.shop !== shF.shop) return false;
     if (shF.avail && !p.available) return false;
+    if (!shF.hidden && isHidden(p)) return false;
     if (words.length) { const t = normTxt(p.title); if (!words.every((w) => t.includes(w))) return false; }
     return true;
   });
@@ -2054,8 +2059,8 @@ function shopList() {
 }
 function shopRow(p) {
   const w = watchOf(p);
-  const bits = [esc(SHOP_NAMES[p.shop] || p.shop), SHOP_LANG[p.lang] || '', p.preorder ? 'preordine' : '', isNewProd(p) ? '<i class="newmark">nuovo</i>' : '', w ? '<i class="watchmark">avviso attivo</i>' : ''].filter(Boolean);
-  return `<button class="lrow shop-row" data-prod="${esc(shopKey(p))}">
+  const bits = [esc(SHOP_NAMES[p.shop] || p.shop), SHOP_LANG[p.lang] || '', p.preorder ? 'preordine' : '', isNewProd(p) ? '<i class="newmark">nuovo</i>' : '', w ? '<i class="watchmark">avviso attivo</i>' : '', isHidden(p) ? 'nascosto' : ''].filter(Boolean);
+  return `<button class="lrow shop-row${isHidden(p) ? ' hid' : ''}" data-prod="${esc(shopKey(p))}">
     ${p.image ? `<img class="pimg" src="${esc(thumb(p.image))}" alt="" loading="lazy">` : '<span class="pimg"></span>'}
     <span class="t"><b>${esc(p.title)}</b><span>${bits.join(' · ')}</span></span>
     <span class="r">${p.price != null ? money(Number(p.price)) : '—'}<small class="${p.available ? 'ok' : 'ko'}">${p.available ? 'disponibile' : 'esaurito'}</small></span>
@@ -2066,6 +2071,7 @@ function renderShops() {
   $('shop-kind').innerHTML = SHOP_KINDS.map(([k, t]) => `<button class="chip${shF.kind === k ? ' on' : ''}" data-kind="${k}">${t}</button>`).join('');
   $('shop-shop').innerHTML = `<option value="">Tutti i negozi</option>` + Object.entries(SHOP_NAMES).map(([k, n]) => `<option value="${k}"${shF.shop === k ? ' selected' : ''}>${esc(n)}</option>`).join('');
   $('shop-avail').checked = shF.avail;
+  $('shop-hidden').checked = shF.hidden;
   $('shop-sort').value = shF.sort;
   const info = $('shop-info'), empty = $('shop-empty');
   if (!shopProds) {
@@ -2078,7 +2084,8 @@ function renderShops() {
   }
   const list = shopList();
   const watched = state.items.filter((i) => isSealed(i) && i.list === 'wish' && i.watch).length;
-  info.textContent = `${numFmt.format(list.length)} prodotti · ${Object.keys(SHOP_NAMES).length} negozi · aggiornati alle ${new Date(shopAt).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}${watched ? ` · ${watched} con avviso` : ''}`;
+  const nHid = shopProds.filter(isHidden).length;
+  info.textContent = `${numFmt.format(list.length)} prodotti · ${Object.keys(SHOP_NAMES).length} negozi · aggiornati alle ${new Date(shopAt).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}${watched ? ` · ${watched} con avviso` : ''}${nHid && !shF.hidden ? ` · ${nHid} ${nHid === 1 ? 'nascosto' : 'nascosti'}` : ''}`;
   $('shop-list').innerHTML = list.slice(0, shLimit).map(shopRow).join('');
   $('shop-more').innerHTML = list.length > shLimit ? `<button class="btn ghost wide" id="shop-morebtn">Mostra altri (${numFmt.format(list.length - shLimit)})</button>` : '';
   empty.hidden = list.length > 0;
@@ -2116,8 +2123,14 @@ function openProduct(p) {
   const w = watchOf(p);
   if (w) return openWatch(w);
   const L = openLayer('', { onClose: () => renderCurrent() });
+  const hid = isHidden(p);
   L.sheet.innerHTML = `${sheetHead('Prodotto')}${prodHead(p)}${watchFields(null, !p.available, p.price)}
-    <div class="sheet-actions"><button class="btn ghost" data-close>Chiudi</button><button class="btn primary" id="wt-save">Avvisami</button></div>`;
+    <div class="sheet-actions"><button class="btn ghost" id="wt-hide">${hid ? 'Mostra di nuovo' : 'Non mi interessa'}</button><button class="btn primary" id="wt-save">Avvisami</button></div>`;
+  L.sheet.querySelector('#wt-hide').onclick = () => {
+    setHidden(p, !hid);
+    toast(hid ? 'Il prodotto è di nuovo visibile.' : 'Nascosto. Lo ritrovi con «Mostra nascosti».', hid ? undefined : { label: 'Annulla', run: () => { setHidden(p, false); renderCurrent(); } });
+    closeLayer();
+  };
   L.sheet.querySelector('#wt-save').onclick = () => {
     const m = parseMoney(L.sheet.querySelector('#wt-max').value);
     if (Number.isNaN(m)) return toast('Scrivi un prezzo, per esempio 49,90.');
@@ -2205,6 +2218,7 @@ function bindShops() {
   $('shop-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-kind]'); if (b) { shF.kind = b.dataset.kind; shLimit = 60; renderShops(); } });
   $('shop-shop').addEventListener('change', (e) => { shF.shop = e.target.value; shLimit = 60; renderShops(); });
   $('shop-avail').addEventListener('change', (e) => { shF.avail = e.target.checked; setPref('shopAvail', shF.avail); shLimit = 60; renderShops(); });
+  $('shop-hidden').addEventListener('change', (e) => { shF.hidden = e.target.checked; shLimit = 60; renderShops(); });
   $('shop-sort').addEventListener('change', (e) => { shF.sort = e.target.value; shLimit = 60; renderShops(); });
   $('shop-more').addEventListener('click', (e) => { if (e.target.closest('#shop-morebtn')) { shLimit += 60; renderShops(); } });
   $('shop-list').addEventListener('click', (e) => { const b = e.target.closest('[data-prod]'); if (b) { const p = shopByKey.get(b.dataset.prod); if (p) openProduct(p); } });
@@ -2445,7 +2459,7 @@ function download(name, text, type) {
 }
 const today = () => new Date().toISOString().slice(0, 10);
 function backupJson() {
-  download(`PokeME backup ${today()}.json`, JSON.stringify({ app: 'PokeME', version: APP_VERSION, exportedAt: new Date().toISOString(), items: state.items, places: state.places, binders: state.binders }, null, 1), 'application/json');
+  download(`PokeME backup ${today()}.json`, JSON.stringify({ app: 'PokeME', version: APP_VERSION, exportedAt: new Date().toISOString(), items: state.items, places: state.places, binders: state.binders, hidden: state.hidden }, null, 1), 'application/json');
 }
 function backupCsv() {
   const cell = (v) => { const s = v == null ? '' : String(v); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
@@ -2472,6 +2486,7 @@ async function restoreBackup(file) {
   }
   for (const p of data.places || []) if (typeof p === 'string' && !state.places.includes(p)) state.places.push(p);
   if (data.binders && Array.isArray(data.binders.list) && (data.binders.at || 0) > (state.binders.at || 0)) state.binders = data.binders;
+  if (data.hidden && typeof data.hidden === 'object') for (const [k, v] of Object.entries(data.hidden)) if (v && (!state.hidden[k] || (v.at || 0) > (state.hidden[k].at || 0))) state.hidden[k] = v;
   mergeDupes();
   saveState();
   renderCurrent();

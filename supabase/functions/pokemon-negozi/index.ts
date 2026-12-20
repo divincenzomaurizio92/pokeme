@@ -40,7 +40,11 @@ function langOf(t: string, def = "?"): string {
   if (/\bkor(ean)?\b|coreano/i.test(t)) return "ko";
   return def;
 }
+// Gadget (LEGO, Funko, peluche, abbigliamento…): mai tra i sigillati, mai negli avvisi di novità.
+// «Figure» da sola no: esistono collezioni di carte con personaggio («Premium Figure Collection»).
+const GADGET = /\b(lego|funko|pop!? vinyl|vinyl figure|action figure|nanoblock|mega construx|peluche|pelouche|plush|statua|statue|portachiavi|keychain|cappellino|cappello|trucker|\bcap\b|t-?shirt|maglietta|felpa|hoodie|zaino|backpack|tazza|\bmug\b|borraccia|lampada|puzzle|calzini|pigiama|display shelf)\b/i;
 function kindOf(t: string): string {
+  if (GADGET.test(t)) return "gadget";
   if (/#\s?\d+|\b(psa|bgs|cgc)\s?\d|\bgraded\b|carta singola|\bsingola\b|\b\d{1,3}\s?\/\s?\d{2,3}\b/i.test(t)) return "single";
   if (/sleeve|bustine protettive|proteggi|\bbinder\b|raccoglitore|portfolio|deck ?box|porta ?mazzo|playmat|tappetino|toploader|\balbum\b|dadi|segnalini|card ?saver|one ?touch|magnetic/i.test(t)) return "accessory";
   if (/elite trainer|\betb\b|allenatore fuoriclasse/i.test(t)) return "etb";
@@ -51,7 +55,7 @@ function kindOf(t: string): string {
   if (/\bbusta\b|bustina|booster pack|\bpack\b|\bbooster\b/i.test(t)) return "pack";
   return "altro";
 }
-// Novità solo per i sigillati veri: niente carte singole, accessori o gadget («altro»).
+// Novità solo per i sigillati veri: niente carte singole, accessori, gadget o «altro».
 const SEALED_KINDS = ["box", "etb", "pack", "blister", "tin", "premium"];
 const isPreorder = (t: string) => /pre-?order|preordine|prevendita|pre-?vendita/i.test(t);
 const money = (n: number | null) => (n === null || n === undefined ? "?" : n.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €");
