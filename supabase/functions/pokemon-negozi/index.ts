@@ -170,11 +170,17 @@ Deno.serve(async (req) => {
 
   for (const { s, ps, err } of read as any[]) {
     if (!ps) { report[s.id] = `errore: ${err}`; console.log(JSON.stringify({ negozio: s.id, errore: err })); continue; }
-    const old = await db(`pokemon_shop_products?select=pid,price,available&shop=eq.${s.id}`);
+    // Il database dà al massimo 1.000 righe per volta: si leggono tutte, a pagine.
+    const old: any[] = [];
+    for (let off = 0; ; off += 1000) {
+      const part = await db(`pokemon_shop_products?select=pid,price,available&shop=eq.${s.id}&order=pid&limit=1000&offset=${off}`);
+      old.push(...(part || []));
+      if (!part || part.length < 1000) break;
+    }
     const prev = new Map((old || []).map((o: any) => [o.pid, o]));
     const firstRun = prev.size === 0;
     const now = new Date().toISOString();
-    const fresh: any[] = [], known: any[] = [];
+    const fresh: any[] = [], known: any[] = [], novita: P[] = [];
     let nuovi = 0;
     const seen = new Set<string>();
     for (const p of ps) {
@@ -184,10 +190,7 @@ Deno.serve(async (req) => {
       const row: any = { shop: p.shop, pid: p.pid, title: p.title, url: p.url, image: p.image, price: p.price, available: p.available, lang: p.lang, kind: p.kind, preorder: p.preorder, last_seen: now };
       if (!o) {
         fresh.push({ ...row, price_changed_at: now, avail_changed_at: now });
-        if (!firstRun && ["it", "ja", "?"].includes(p.lang) && SEALED_KINDS.includes(p.kind)) {
-          nuovi++;
-          await addAlert("new", `new:${p.shop}:${p.pid}`, `🆕 ${p.preorder ? "Preordine" : "Nuovo"} da ${s.nome}: ${p.title} — ${money(p.price)}${p.available ? "" : " (non ancora disponibile)"}\n${p.url}`, p.shop, p.pid);
-        }
+        if (!firstRun && ["it", "ja", "?"].includes(p.lang) && SEALED_KINDS.includes(p.kind)) novita.push(p);
       } else {
         row.price_changed_at = Number(o.price) !== Number(p.price) ? now : undefined;
         row.avail_changed_at = o.available !== p.available ? now : undefined;
@@ -201,6 +204,13 @@ Deno.serve(async (req) => {
         if (w.w.back && o && !o.available && p.available)
           await addAlert("back", `back:${w.id}:${now.slice(0, 16)}`, `✅ Di nuovo disponibile da ${s.nome}: ${p.title} — ${money(p.price)}\n${p.url}`, p.shop, p.pid);
       }
+    }
+    // Novità: una per messaggio fino a 10 per negozio; oltre, un solo riepilogo (protezione contro le raffiche).
+    nuovi = novita.length;
+    if (novita.length > 10) {
+      await addAlert("new", `newmany:${s.id}:${now.slice(0, 13)}`, `🆕 ${s.nome}: ${novita.length} sigillati nuovi in elenco. Li vedi in PokeME → Negozi, ordinati per Novità.`, s.id);
+    } else {
+      for (const p of novita) await addAlert("new", `new:${p.shop}:${p.pid}`, `🆕 ${p.preorder ? "Preordine" : "Nuovo"} da ${s.nome}: ${p.title} — ${money(p.price)}${p.available ? "" : " (non ancora disponibile)"}\n${p.url}`, p.shop, p.pid);
     }
     // Salvataggio: i nuovi con la data di prima vista, i già noti senza toccarla.
     const strip = (r: any) => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined));
