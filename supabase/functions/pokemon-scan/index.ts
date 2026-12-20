@@ -1,4 +1,4 @@
-// PokeME · funzione «pokemon-scan» (20/12/2026).
+// PokeME · funzione «pokemon-scan» (20/12/2026, aggiornata lo stesso giorno: ragionamento spento e registro delle letture).
 // Legge da una foto quello che è stampato sulle carte Pokémon (nome, codice dell'espansione, numero, totale).
 // Non decide quale carta è: la cerca poi l'app nel catalogo TCGdex, quindi Claude non può inventare carte.
 // Solo per i membri della collezione PokeME (Maurizio ed Elena). La chiave di Claude resta tra i segreti di Supabase:
@@ -10,9 +10,11 @@ const SB = Deno.env.get("SUPABASE_URL")!;
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const out = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 // Dollari per milione di token (entrata, uscita), dai prezzi ufficiali di dicembre 2026.
-const MODELLI: Record<string, { id: string; prezzo: [number, number] }> = {
-  veloce: { id: "claude-haiku-5-5", prezzo: [0.1, 0.5] },
-  preciso: { id: "claude-sonnet-5-5", prezzo: [2, 10] },
+// Leggere un numero stampato non richiede di ragionare: il ragionamento (pagato come testo in uscita) si spegne.
+// Haiku accetta "disabled"; Sonnet no, e il suo minimo è "between_tools".
+const MODELLI: Record<string, { id: string; prezzo: [number, number]; extra: Record<string, unknown> }> = {
+  veloce: { id: "claude-haiku-5-5", prezzo: [0.1, 0.5], extra: { thinking: { type: "disabled" }, output_config: { effort: "low" } } },
+  preciso: { id: "claude-sonnet-5-5", prezzo: [2, 10], extra: { thinking: { type: "between_tools" }, output_config: { effort: "low" } } },
 };
 
 // Il gateway di Supabase ha già controllato il token (verify_jwt): qui si guarda che l'utente sia nella collezione,
@@ -54,21 +56,30 @@ Deno.serve(async (req) => {
   const m = MODELLI[b?.modello === "preciso" ? "preciso" : "veloce"];
   const key = Deno.env.get("POKEMON_ANTHROPIC_KEY") || Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) return out({ ok: false, error: "manca la chiave" }, 500);
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
+  const chiama = (extra: Record<string, unknown>) => fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
-    body: JSON.stringify({ model: m.id, max_tokens: 2000, messages: [{ role: "user", content: [
+    body: JSON.stringify({ model: m.id, max_tokens: 2000, ...extra, messages: [{ role: "user", content: [
       { type: "image", source: { type: "base64", media_type: "image/jpeg", data: img } },
       { type: "text", text: PROMPT },
     ] }] }),
   });
-  const j = await r.json().catch(() => null);
+  let r = await chiama(m.extra);
+  let j = await r.json().catch(() => null);
+  // Se un giorno queste impostazioni non fossero più accettate, si riprova con quelle normali: la foto viene letta comunque.
+  if (r.status === 400) {
+    console.log(JSON.stringify({ impostazioni_rifiutate: String(j?.error?.message || "").slice(0, 200) }));
+    r = await chiama({});
+    j = await r.json().catch(() => null);
+  }
   if (!r.ok || !j) { console.log(JSON.stringify({ errore: r.status, testo: String(j?.error?.message || "").slice(0, 200) })); return out({ ok: false, error: j?.error?.message || "Claude non ha risposto" }, 502); }
   const tin = Number(j?.usage?.input_tokens || 0), tout = Number(j?.usage?.output_tokens || 0);
   const costo = Math.round(((tin * m.prezzo[0] + tout * m.prezzo[1]) / 1e6) * 1e6) / 1e6;
   const testo = (j.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
   const d = jsonDa(testo);
-  console.log(JSON.stringify({ modello: m.id, tin, tout, costo, carte: Array.isArray(d?.carte) ? d.carte.length : -1 }));
+  // Registro: solo cosa è stato letto (nome, codice, numero, sicura), per capire quando serve Sonnet. La foto non si salva.
+  const letture = (Array.isArray(d?.carte) ? d.carte : []).slice(0, 30).map((x: any) => [s(x?.nome, 30), s(x?.codice, 6), s(x?.promo, 14) || [s(x?.numero, 10), s(x?.totale, 6)].filter(Boolean).join("/"), x?.lingua, x?.sicura === true ? "sicura" : "incerta"].filter(Boolean).join(" "));
+  console.log(JSON.stringify({ modello: m.id, tin, tout, costo, carte: Array.isArray(d?.carte) ? d.carte.length : -1, letture }));
   if (!d) return out({ ok: false, error: "risposta non leggibile", costo });
   const carte = (Array.isArray(d.carte) ? d.carte : []).slice(0, 30).filter((x: any) => x && (x.numero || x.promo || x.nome)).map((x: any) => ({
     nome: s(x.nome, 60), codice: s(x.codice, 6), numero: s(x.numero, 10), totale: s(x.totale, 6), promo: s(x.promo, 14),
