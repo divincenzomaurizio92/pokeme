@@ -2,7 +2,7 @@
 // La chiama pg_cron ogni 30 minuti con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»).
 // Legge i prodotti Pokémon dei negozi, li salva in pokemon_shop_products e prepara gli avvisi in pokemon_alerts:
 //  · 🔻 sotto la soglia e ✅ di nuovo disponibile, per i sigillati nei Desideri con «watch» {shop, pid, max, back};
-//  · 🆕 novità e preordini di sigillati (italiano, giapponese e lingua non indicata; niente carte singole, accessori né gadget).
+//  · 🆕 novità e preordini di sigillati (italiano, giapponese e lingua non indicata; niente carte singole, accessori, contenitori né gadget).
 // Avvisi solo a Maurizio, con il bot dell'Hub (TELEGRAM_BOT_TOKEN; il numero si legge da budget_telegram_users, senza cambiarlo).
 // Di notte (23–8, ora di Roma) gli avvisi restano in attesa; alle 8 un messaggio unico con la notte e le novità del giorno prima.
 // Body facoltativo: {"prova": true} → manda un messaggio di prova; {"solo_lettura": true} → legge i negozi e risponde, senza salvare né mandare.
@@ -43,8 +43,12 @@ function langOf(t: string, def = "?"): string {
 // Gadget (LEGO, Funko, peluche, abbigliamento…): mai tra i sigillati, mai negli avvisi di novità.
 // «Figure» da sola no: esistono collezioni di carte con personaggio («Premium Figure Collection»).
 const GADGET = /\b(lego|funko|pop!? vinyl|vinyl figure|action figure|nanoblock|mega construx|peluche|pelouche|plush|statua|statue|portachiavi|keychain|cappellino|cappello|trucker|\bcap\b|t-?shirt|maglietta|felpa|hoodie|zaino|backpack|tazza|\bmug\b|borraccia|lampada|puzzle|calzini|pigiama|display shelf)\b/i;
+// Contenitori protettivi per sigillati (acrilico per ETB, box, UPC, tin…): in PokeME sono la sezione «Accessori».
+// Vanno riconosciuti prima di ETB/box/premium, perché il titolo nomina anche il prodotto che contengono.
+const CASE = /\b(acrylic|acrilic[oa]?|plexi(glass)?|box protezione|scatola protettiva|protective (case|box)|display case|magnetic (box|case)|booster box (case|protector)|etb (case|protector)|upc (case|protector)|custodia (protettiva|per (etb|box|booster|upc|tin)))\b/i;
 function kindOf(t: string): string {
   if (GADGET.test(t)) return "gadget";
+  if (CASE.test(t)) return "case";
   if (/#\s?\d+|\b(psa|bgs|cgc)\s?\d|\bgraded\b|carta singola|\bsingola\b|\b\d{1,3}\s?\/\s?\d{2,3}\b/i.test(t)) return "single";
   if (/sleeve|bustine protettive|proteggi|\bbinder\b|raccoglitore|portfolio|deck ?box|porta ?mazzo|playmat|tappetino|toploader|\balbum\b|dadi|segnalini|card ?saver|one ?touch|magnetic/i.test(t)) return "accessory";
   if (/elite trainer|\betb\b|allenatore fuoriclasse/i.test(t)) return "etb";

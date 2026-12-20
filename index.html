@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PokeME">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.webmanifest?v=18">
-<link rel="icon" href="icons/icon.svg?v=18" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon-180.png?v=18">
+<link rel="manifest" href="manifest.webmanifest?v=19">
+<link rel="icon" href="icons/icon.svg?v=19" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=19">
 <link rel="preconnect" href="https://api.tcgdex.net">
 <link rel="preconnect" href="https://assets.tcgdex.net">
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 <div class="save-warning" id="save-warning" role="alert" hidden>Le ultime modifiche non sono salvate sul telefono. Scarica un backup da Altro.</div>
@@ -22,7 +22,7 @@
 
 <header class="top">
   <div class="top-row">
-    <img class="top-logo" src="icons/icon.svg?v=18" alt="" width="30" height="30">
+    <img class="top-logo" src="icons/icon.svg?v=19" alt="" width="30" height="30">
     <div class="top-title">
       <h1>PokeME</h1>
       <p id="top-sub">Collezione di casa</p>
@@ -34,7 +34,7 @@
 <main>
   <!-- ============ COLLEZIONE ============ -->
   <section class="screen" id="screen-collection">
-    <div class="seg col-tabs"><button data-t="collection">Collezione</button><button data-t="wish">Desideri</button><button data-t="trade">Da scambiare</button></div>
+    <div class="seg col-tabs"><button data-t="collection">Collezione</button><button data-t="wish">Desideri</button><button data-t="trade">Scambi</button></div>
     <div class="seg small-seg" id="col-kind"><button data-k="cards">Carte</button><button data-k="sealed">Sigillati</button></div>
     <div class="totals" id="totals"></div>
     <div class="searchbar">
@@ -114,7 +114,7 @@
 
   <!-- ============ DESIDERI / DA SCAMBIARE (dentro Collezione) ============ -->
   <section class="screen" id="screen-wish" hidden>
-    <div class="seg col-tabs"><button data-t="collection">Collezione</button><button data-t="wish">Desideri</button><button data-t="trade">Da scambiare</button></div>
+    <div class="seg col-tabs"><button data-t="collection">Collezione</button><button data-t="wish">Desideri</button><button data-t="trade">Scambi</button></div>
     <div class="totals" id="wish-totals"></div>
     <div class="grid" id="wish-grid"></div>
     <div class="empty" id="wish-empty" hidden></div>
@@ -170,9 +170,9 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/supabase.min.js?v=18"></script>
-<script src="pokedex.js?v=18"></script>
-<script src="app.js?v=18"></script>
-<script src="cloud.js?v=18"></script>
+<script src="vendor/supabase.min.js?v=19"></script>
+<script src="pokedex.js?v=19"></script>
+<script src="app.js?v=19"></script>
+<script src="cloud.js?v=19"></script>
 </body>
 </html>

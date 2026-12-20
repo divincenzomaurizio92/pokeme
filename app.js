@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 18;
+const APP_VERSION = 19;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -690,7 +690,7 @@ function renderCollection() {
   if (colF.rarity) act.push(['rarity', colF.rarity]);
   if (colF.place) act.push(['place', colF.place === '-' ? 'Senza posizione' : colF.place]);
   if (colF.dupes) act.push(['dupes', 'Doppioni']);
-  if (colF.trade) act.push(['trade', 'Da scambiare']);
+  if (colF.trade) act.push(['trade', 'Scambi']);
   $('col-active').innerHTML = act.map(([k, l]) => `<button class="chip" data-rm="${k}">${esc(l)} ×</button>`).join('');
   $('col-filters-n').hidden = !act.length;
   $('col-filters-n').textContent = act.length;
@@ -1235,6 +1235,7 @@ function wishSealedTile(it) {
   </button>`;
 }
 function renderWish() {
+  document.querySelectorAll('.col-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === (screen === 'wish' ? wishTab : 'collection')));
   const list = wishTab === 'wish'
     ? state.items.filter((i) => i.list === 'wish').sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
     : owned().filter((i) => i.trade).sort((a, b) => a.name.localeCompare(b.name, 'it'));
@@ -1247,7 +1248,7 @@ function renderWish() {
   empty.hidden = list.length > 0;
   empty.innerHTML = wishTab === 'wish'
     ? '<b>Nessun desiderio</b>Carte: da Espansioni toccate una carta mancante e scegliete «Nei desideri». Sigillati: in Negozi toccate un prodotto e scegliete «Avvisami».'
-    : '<b>Niente da scambiare</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
+    : '<b>Nessuna carta negli scambi</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
 }
 
 /* ================= RINFUSA =================
@@ -1306,7 +1307,7 @@ function renderBulk() {
   $('bz-fix').innerHTML = fs ? `<div class="fixline">Espansione fissata: <b>${esc(fs.name)}</b> — scrivi solo il numero <button class="btn ghost small" id="bz-unfix">Togli</button></div>` : '';
   $('bz-rev').classList.toggle('on', rz.rev);
   const tot = rz.session.reduce((s, e) => s + 1, 0);
-  $('bz-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="bz-end">Fine mucchio</button></div></div>` : '<p class="hint">Scrivi quello che leggi in basso sulla carta: il codice e il numero (MEW 25) sulle carte dal 2023, altrimenti numero e totale (25/165). Poi Invio.</p>';
+  $('bz-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="bz-end">Fine lotto</button></div></div>` : '<p class="hint">Scrivi quello che leggi in basso sulla carta: il codice e il numero (MEW 25) sulle carte dal 2023, altrimenti numero e totale (25/165). Poi Invio.</p>';
 }
 function bulkMsg(html) { $('bz-res').innerHTML = html; }
 function bulkCandidatesHtml(found) {
@@ -1433,7 +1434,7 @@ async function bulkGo() {
     rz.busy = false;
   }
 }
-/* Aggiunge una carta al mucchio. opts: { lang, rev, quiet } (quiet = dalla foto: niente anteprima della Rinfusa). */
+/* Aggiunge una carta al lotto. opts: { lang, rev, quiet } (quiet = dalla foto: niente anteprima della Rinfusa). */
 async function bulkAdd(c, setId, opts = {}) {
   const lang = opts.lang || (add.lang === 'ja' ? 'it' : add.lang);
   let d = null;
@@ -1462,7 +1463,7 @@ function flashHtml(c, setId, variant, r, undoId) {
   const s = setInfo(setId) || {};
   return `<div class="flash">${imgTag(c.img, 'cimg', 'low', c.name)}<div class="t"><b>${esc(c.name)}</b><span>${esc(s.name || setId)} · ${esc(c.n)}${s.official ? '/' + s.official : ''}</span><span>${esc(VARIANTS[variant])}${r.merged ? ' · già presente: ora ×' + (r.item.qty || 1) : ''}</span></div><button class="btn ghost small" ${undoId.startsWith('ph:') ? `data-phundo="${esc(undoId.slice(3))}"` : `id="${undoId}"`}>Annulla</button></div>`;
 }
-/* Toglie una copia aggiunta dal mucchio (l'ultima con quell'id). */
+/* Toglie una copia aggiunta dal lotto (l'ultima con quell'id). */
 function undoBulkItem(id) {
   const it = state.items.find((i) => i.id === id);
   if (it) { if ((it.qty || 1) > 1) { it.qty--; it.updatedAt = Date.now(); } else state.items.splice(state.items.indexOf(it), 1); saveState(); }
@@ -1480,27 +1481,27 @@ function bulkUndo() {
   renderBulk();
   $('bz-in').focus();
 }
-/* Fine mucchio: le carte divise per espansione, per separarle fisicamente. */
+/* Fine lotto: le carte divise per espansione, per separarle fisicamente. */
 function openBulkSummary(openSet) {
   const by = new Map();
   for (const e of rz.session) { if (!by.has(e.setId)) by.set(e.setId, []); by.get(e.setId).push(e); }
   const rows = [...by.entries()].map(([id, list]) => ({ id, s: setInfo(id) || { id, name: id, order: -1 }, list })).sort((a, b) => b.s.order - a.s.order);
   const tot = rz.session.length;
-  // Le carte di un'espansione del mucchio: una casella per carta, con quante copie sono entrate in questo mucchio.
+  // Le carte di un'espansione del lotto: una casella per carta, con quante copie sono entrate in questo lotto.
   const cardsHtml = (list) => {
     const cnt = new Map();
     for (const e of list) cnt.set(e.id, (cnt.get(e.id) || 0) + 1);
     const items = [...cnt.keys()].map((id) => state.items.find((i) => i.id === id)).filter(Boolean).sort((x, y) => numSort(x.n, y.n));
-    return `<div class="grid bz-cards">${items.map((it) => `<div class="bz-card"><button class="tile" data-bzitem="${esc(it.id)}">${imgTag(it.img, 'img', 'low', it.name)}<div class="cap"><b>${esc(it.name)}</b><span>${esc(it.n)} · ${esc(VARIANTS[it.variant] || it.variant)}</span><span>${cnt.get(it.id) > 1 ? '×' + cnt.get(it.id) + ' in questo mucchio' : ''}</span></div></button><button class="bz-del" data-bzdel="${esc(it.id)}">Togli</button></div>`).join('')}</div>`;
+    return `<div class="grid bz-cards">${items.map((it) => `<div class="bz-card"><button class="tile" data-bzitem="${esc(it.id)}">${imgTag(it.img, 'img', 'low', it.name)}<div class="cap"><b>${esc(it.name)}</b><span>${esc(it.n)} · ${esc(VARIANTS[it.variant] || it.variant)}</span><span>${cnt.get(it.id) > 1 ? '×' + cnt.get(it.id) + ' in questo lotto' : ''}</span></div></button><button class="bz-del" data-bzdel="${esc(it.id)}">Togli</button></div>`).join('')}</div>`;
   };
-  const L = openLayer(`${sheetHead('Fine mucchio')}
+  const L = openLayer(`${sheetHead('Fine lotto')}
     <p class="hint">${tot} ${tot === 1 ? 'carta' : 'carte'} in ${rows.length} ${rows.length === 1 ? 'espansione' : 'espansioni'}. Tocca un'espansione per vederne le carte; con «Togli» ne levi una sbagliata.</p>
     <div class="list">${rows.map(({ id, s, list }) => `<button class="lrow" data-bzset="${esc(id)}">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${[...new Set(list.map((e) => e.n))].sort(numSort).map(esc).join(', ')}</span></span><span class="r">${list.length}</span></button><div class="bz-open" data-bzbox="${esc(id)}" hidden></div>`).join('')}</div>
-    <div class="sheet-actions"><button class="btn ghost" data-close>Continua il mucchio</button><button class="btn primary" id="bz-new">Nuovo mucchio</button></div>`, { full: true });
+    <div class="sheet-actions"><button class="btn ghost" data-close>Continua il lotto</button><button class="btn primary" id="bz-new">Nuovo lotto</button></div>`, { full: true });
   L.sheet.addEventListener('click', async (e) => {
     const del = e.target.closest('[data-bzdel]');
     if (del) {
-      // Toglie una copia entrata in questo mucchio (se era l'unica, la carta esce dalla collezione). «Annulla» la rimette.
+      // Toglie una copia entrata in questo lotto (se era l'unica, la carta esce dalla collezione). «Annulla» la rimette.
       const it = state.items.find((i) => i.id === del.dataset.bzdel);
       if (!it) return;
       const copy = { ...it }, k = rz.session.map((x) => x.id).lastIndexOf(it.id), entry = rz.session[k];
@@ -1534,7 +1535,7 @@ function openBulkSummary(openSet) {
     await closeLayer();
     $('bz-last').innerHTML = '';
     renderAdd();
-    toast('Pronto per un nuovo mucchio.');
+    toast('Pronto per un nuovo lotto.');
   });
   if (openSet) { const r = L.sheet.querySelector(`[data-bzset="${CSS.escape(openSet)}"]`); if (r) r.click(); }
 }
@@ -1569,7 +1570,7 @@ function bindBulk() {
 /* ================= FOTO (Fase 4) =================
    Fotocamera dentro l'app: si scatta, Claude legge quello che è stampato (funzione «pokemon-scan» su DR HUB),
    poi ogni carta passa dalla stessa ricerca della Rinfusa. Prima Haiku (economico); se qualcosa non torna, Sonnet.
-   Le carte sicure entrano subito nel mucchio; le altre restano sotto da scegliere con un tocco. */
+   Le carte sicure entrano subito nel lotto; le altre restano sotto da scegliere con un tocco. */
 const cam = { stream: null, starting: false, pending: 0, blocks: [], lastAdded: [], mode: pref('phMode', 'free') };
 const USD_EUR = 0.92; // solo per il contatore «circa … €»
 function scanStats() {
@@ -1651,11 +1652,11 @@ function renderPhoto() {
   $('ph-msg').dataset.login = cloudUser ? '' : '1';
   $('ph-last').innerHTML = cam.lastAdded.length ? `<div class="ph-found">${cam.lastAdded.map((a) => flashHtml(a.c, a.setId, a.variant, a, 'ph:' + a.item.id)).join('')}</div>` : '';
   $('ph-res').innerHTML = (cam.blocks.length > 1 ? `<div class="row ph-dropall"><button class="btn ghost small" id="ph-dropall">Togli tutte (${cam.blocks.length})</button></div>` : '') + cam.blocks.map((b, k) => b.dup
-    ? `<div class="ph-dup" data-blk="${k}">${imgTag(b.dup.c.img, 'cimg', 'low', b.dup.c.name)}<span class="t"><b>${esc(b.dup.c.name)} ${esc(b.dup.c.n)}</b><span>Già nel mucchio${b.pos ? ' · tasca ' + b.pos : ''}: non aggiunta</span></span><button class="btn ghost small" data-blkagain="${k}">Aggiungi</button><button class="btn ghost small" data-blkdrop="${k}" aria-label="Togli">✕</button></div>`
+    ? `<div class="ph-dup" data-blk="${k}">${imgTag(b.dup.c.img, 'cimg', 'low', b.dup.c.name)}<span class="t"><b>${esc(b.dup.c.name)} ${esc(b.dup.c.n)}</b><span>Già nel lotto${b.pos ? ' · tasca ' + b.pos : ''}: non aggiunta</span></span><button class="btn ghost small" data-blkagain="${k}">Aggiungi</button><button class="btn ghost small" data-blkdrop="${k}" aria-label="Togli">✕</button></div>`
     : `<div class="ph-block" data-blk="${k}"><p class="hint"><b>Da scegliere</b>${b.pos ? ' · tasca ' + b.pos : ''} · letto «${esc(b.read)}»${b.unsure ? ' (poco leggibile)' : ''}</p>${b.many ? bulkCandidatesHtml(b.many).replace(/data-bpick=/g, `data-blk="${k}" data-bpick=`) : `<p class="empty">${esc(b.none)}</p>`}
     <div class="row"><button class="btn ghost small" data-blkfix="${k}">Inserisci a mano</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`).join('');
   const tot = rz.session.length;
-  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="ph-end">Fine mucchio</button></div></div>` : cam.pending ? '' : album
+  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="ph-end">Fine lotto</button></div></div>` : cam.pending ? '' : album
     ? '<p class="hint">Fai combaciare le 9 tasche della pagina con i 9 riquadri e tocca il pulsante rosso. Tieni il telefono parallelo alla pagina ed evita i riflessi. Da «Dalla galleria»: la pagina deve riempire tutta la foto.</p>'
     : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Le carte tagliate dal bordo della foto non vengono lette. Puoi scattare la foto dopo anche mentre legge.</p>';
   if (photoActive()) camStart();
@@ -1778,7 +1779,7 @@ async function shoot(b64) {
     }
     if (!read.length) { toast(album ? 'Nella pagina non vedo carte leggibili: fai combaciare le tasche con i riquadri.' : 'Nella foto non vedo carte leggibili: avvicinati al bordo in basso.'); return; }
     const added = [];
-    // Una carta già entrata in questo mucchio non rientra da sola: spesso è la riga sopra o sotto vista in due foto.
+    // Una carta già entrata in questo lotto non rientra da sola: spesso è la riga sopra o sotto vista in due foto.
     const inPile = new Set(rz.session.map((e) => e.setId + '|' + normNum(e.n)));
     // Foto libera con più carte: una carta senza numero leggibile, accanto a carte riconosciute, è quasi sempre
     // un pezzo della carta vicina; si scarta.
@@ -2238,7 +2239,7 @@ function openSealed(it) {
    I sigillati della collezione si possono collegare ai prodotti: il valore diventa il prezzo più basso tra quelli collegati. */
 const SHOP_NAMES = { pandaroni: 'Pandaroni', korekuta: 'Korekuta', funside: 'Funside', cardgameclub: 'CardGameClub', pokipair: 'PokiPair', imaginedyouth: 'Imagined Youth' };
 const SHOP_LANG = { it: 'ITA', ja: 'JAP', en: 'ENG', zh: 'CIN', ko: 'COR' };
-const SHOP_KINDS = [['sealed', 'Sigillati'], ['etb', 'ETB'], ['box', 'Box'], ['pack', 'Bustine'], ['blister', 'Blister'], ['tin', 'Tin'], ['premium', 'Premium'], ['', 'Tutto']];
+const SHOP_KINDS = [['sealed', 'Sigillati'], ['etb', 'ETB'], ['box', 'Box'], ['pack', 'Bustine'], ['blister', 'Blister'], ['tin', 'Tin'], ['premium', 'Premium'], ['case', 'Accessori'], ['', 'Tutto']];
 const SHOP_SEALED = ['box', 'etb', 'pack', 'blister', 'tin', 'premium'];
 let shopProds = null, shopAt = 0, shopLoading = null, shopByKey = new Map(), shopFirst = {};
 let shF = { lang: pref('shopLang', 'it'), kind: 'sealed', shop: '', avail: pref('shopAvail', false), sort: 'new', hidden: false };
