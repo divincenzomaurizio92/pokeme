@@ -328,3 +328,22 @@ input[type=date] { width: 100%; padding: 10px 12px; border: 1.5px solid var(--li
 .ph-found .flash .cimg { width: 40px; }
 .ph-found .flash .t { font-size: 0.8rem; }
 .ph-found .flash .t b { font-size: 0.92rem; }
+
+/* Negozi (v13) */
+.back-link { background: none; border: 0; padding: 4px 0 10px; font: inherit; font-weight: 600; color: var(--red); cursor: pointer; }
+button.tot.link { text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.tot.link b { color: var(--red); }
+.shop-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.shop-bar select { width: 100%; }
+.shop-row { align-items: center; text-align: left; }
+.shop-row .pimg { width: 52px; height: 52px; flex: none; object-fit: contain; background: #fff; border-radius: 6px; }
+.shop-row .t b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 0.9rem; }
+.shop-row .r { text-align: right; white-space: nowrap; }
+.shop-row .r small { display: block; font-size: 0.72rem; font-weight: 600; }
+.shop-row .r small.ok, .okmark { color: #1d7a3a; font-weight: 600; }
+.shop-row .r small.ko, .komark { color: var(--muted); }
+.newmark { color: var(--red); font-style: normal; font-weight: 700; }
+.watchmark { color: var(--ink); font-style: normal; font-weight: 700; }
+.tile img.shop-img { object-fit: contain; background: #fff; }
+.big-card img.shop-big { object-fit: contain; background: #fff; }
+.lrow.static .mini-btn { flex: none; }

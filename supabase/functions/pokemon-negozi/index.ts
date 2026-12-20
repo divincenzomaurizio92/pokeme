@@ -1,0 +1,246 @@
+// PokeME · funzione «pokemon-negozi» (Fase 3, 20/12/2026).
+// La chiama pg_cron ogni 30 minuti con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»).
+// Legge i prodotti Pokémon dei negozi, li salva in pokemon_shop_products e prepara gli avvisi in pokemon_alerts:
+//  · 🔻 sotto la soglia e ✅ di nuovo disponibile, per i sigillati nei Desideri con «watch» {shop, pid, max, back};
+//  · 🆕 novità e preordini di sigillati (italiano, giapponese e lingua non indicata; niente carte singole, accessori né gadget).
+// Avvisi solo a Maurizio, con il bot dell'Hub (TELEGRAM_BOT_TOKEN; il numero si legge da budget_telegram_users, senza cambiarlo).
+// Di notte (23–8, ora di Roma) gli avvisi restano in attesa; alle 8 un messaggio unico con la notte e le novità del giorno prima.
+// Body facoltativo: {"prova": true} → manda un messaggio di prova; {"solo_lettura": true} → legge i negozi e risponde, senza salvare né mandare.
+const SB = Deno.env.get("SUPABASE_URL")!, SK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const H = { apikey: SK, Authorization: `Bearer ${SK}`, "Content-Type": "application/json" };
+async function db(path: string, init: RequestInit = {}) {
+  const r = await fetch(`${SB}/rest/v1/${path}`, { ...init, headers: { ...H, ...(init.headers || {}) } });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`${path.split("?")[0]} ${r.status}: ${t.slice(0, 200)}`);
+  return t ? JSON.parse(t) : null;
+}
+const out = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+const UA = { "User-Agent": "Mozilla/5.0 (compatible; PokeME/1.0; controllo prezzi per uso personale)", Accept: "application/json" };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// lang: lingua da usare quando il titolo non la dice (negozi che vendono quasi solo quella).
+type Shop = { id: string; nome: string; base: string; tipo: "shopify" | "woo"; coll?: string; lang?: string };
+const SHOPS: Shop[] = [
+  { id: "pandaroni", nome: "Pandaroni", base: "https://www.pandaroni.com", tipo: "shopify", lang: "it" },
+  { id: "korekuta", nome: "Korekuta", base: "https://shop.korekutatcg.com", tipo: "shopify", coll: "pokemon", lang: "ja" },
+  { id: "funside", nome: "Funside", base: "https://funside.it", tipo: "shopify", coll: "pokemon", lang: "it" },
+  { id: "cardgameclub", nome: "CardGameClub", base: "https://cardgameclub.it", tipo: "shopify", coll: "pokemon", lang: "it" },
+  { id: "pokipair", nome: "PokiPair", base: "https://www.pokipair.com", tipo: "woo" },
+  { id: "imaginedyouth", nome: "Imagined Youth", base: "https://www.imaginedyouthcollectibles.com", tipo: "woo", lang: "zh" },
+];
+
+type P = { shop: string; pid: string; title: string; url: string; image: string | null; price: number | null; available: boolean; lang: string; kind: string; preorder: boolean };
+
+const dec = (s: string) => s.replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#039;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+function langOf(t: string, def = "?"): string {
+  if (/\b(jap|jpn|jp|japan|japanese|giappones[ei])\b/i.test(t)) return "ja";
+  if (/\b(cn|chn|chinese|cinese|s-chinese|t-chinese|simplified|traditional)\b/i.test(t)) return "zh";
+  if (/\b(ita|italiano|italiana|italian)\b/i.test(t) || /[(\[]\s*IT\s*[)\]]|\bIT\b/.test(t)) return "it";
+  if (/\b(eng|english|inglese)\b/i.test(t)) return "en";
+  if (/\bkor(ean)?\b|coreano/i.test(t)) return "ko";
+  return def;
+}
+function kindOf(t: string): string {
+  if (/#\s?\d+|\b(psa|bgs|cgc)\s?\d|\bgraded\b|carta singola|\bsingola\b|\b\d{1,3}\s?\/\s?\d{2,3}\b/i.test(t)) return "single";
+  if (/sleeve|bustine protettive|proteggi|\bbinder\b|raccoglitore|portfolio|deck ?box|porta ?mazzo|playmat|tappetino|toploader|\balbum\b|dadi|segnalini|card ?saver|one ?touch|magnetic/i.test(t)) return "accessory";
+  if (/elite trainer|\betb\b|allenatore fuoriclasse/i.test(t)) return "etb";
+  if (/booster box|\bdisplay\b|box da \d+|\b(18|20|24|30|36) (bustine|buste|packs?)\b|box buste/i.test(t)) return "box";
+  if (/blister/i.test(t)) return "blister";
+  if (/\btin\b|\blatta\b|scatola in metallo/i.test(t)) return "tin";
+  if (/collezione|collection|premium|special|speciale|bundle|\bbox\b|scatola/i.test(t)) return "premium";
+  if (/\bbusta\b|bustina|booster pack|\bpack\b|\bbooster\b/i.test(t)) return "pack";
+  return "altro";
+}
+// Novità solo per i sigillati veri: niente carte singole, accessori o gadget («altro»).
+const SEALED_KINDS = ["box", "etb", "pack", "blister", "tin", "premium"];
+const isPreorder = (t: string) => /pre-?order|preordine|prevendita|pre-?vendita/i.test(t);
+const money = (n: number | null) => (n === null || n === undefined ? "?" : n.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €");
+
+async function getJson(url: string): Promise<{ status: number; data: any; pages?: number }> {
+  const r = await fetch(url, { headers: UA });
+  if (!r.ok) return { status: r.status, data: null };
+  return { status: r.status, data: await r.json(), pages: Number(r.headers.get("x-wp-totalpages") || 0) || undefined };
+}
+async function readShopify(s: Shop): Promise<P[]> {
+  const list: P[] = [];
+  let path = s.coll ? `/collections/${s.coll}/products.json` : "/products.json";
+  for (let page = 1; page <= 12; page++) {
+    let r = await getJson(`${s.base}${path}?limit=250&page=${page}`);
+    if (r.status === 404 && page === 1 && s.coll) { path = "/products.json"; r = await getJson(`${s.base}${path}?limit=250&page=1`); }
+    if (r.status !== 200) throw new Error(`${s.id} ${r.status}`);
+    const ps = r.data?.products || [];
+    for (const p of ps) {
+      const title = dec(String(p.title || ""));
+      const hay = `${title} ${(p.tags || []).join(" ")} ${p.product_type || ""} ${p.vendor || ""}`;
+      if (!/pok[eé]mon/i.test(hay) && path === "/products.json") continue;
+      const vs = (p.variants || []) as any[];
+      const av = vs.filter((v) => v.available);
+      const prices = (av.length ? av : vs).map((v) => Number(v.price)).filter((x) => x > 0);
+      list.push({ shop: s.id, pid: String(p.id), title, url: `${s.base}/products/${p.handle}`, image: p.images?.[0]?.src || null,
+        price: prices.length ? Math.min(...prices) : null, available: av.length > 0, lang: langOf(hay, s.lang), kind: kindOf(title), preorder: isPreorder(hay) });
+    }
+    if (ps.length < 250) break;
+    await sleep(1500);
+  }
+  return list;
+}
+async function readWoo(s: Shop): Promise<P[]> {
+  const list: P[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = await getJson(`${s.base}/wp-json/wc/store/v1/products?search=pokemon&per_page=100&page=${page}`);
+    if (r.status !== 200) { if (page > 1 && r.status === 400) break; throw new Error(`${s.id} ${r.status}`); }
+    const ps = (r.data || []) as any[];
+    for (const p of ps) {
+      const title = dec(String(p.name || ""));
+      const cats = (p.categories || []).map((c: any) => c.name).join(" ");
+      if (!/pok[eé]mon/i.test(`${title} ${cats}`)) continue;
+      const mu = Number(p.prices?.currency_minor_unit ?? 2);
+      const pr = Number(p.prices?.price || 0) / 10 ** mu;
+      list.push({ shop: s.id, pid: String(p.id), title, url: String(p.permalink || s.base), image: p.images?.[0]?.src || null,
+        price: pr > 0 ? pr : null, available: !!p.is_in_stock && p.is_purchasable !== false, lang: langOf(`${title} ${cats}`, s.lang), kind: kindOf(title), preorder: isPreorder(`${title} ${cats}`) });
+    }
+    if (ps.length < 100 || (r.pages && page >= r.pages)) break;
+    await sleep(1500);
+  }
+  return list;
+}
+
+// Ora di Roma: ora del giorno e data (AAAA-MM-GG).
+function rome(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
+  return { hour: Number(p.hour), day: `${p.year}-${p.month}-${p.day}` };
+}
+async function chatId(): Promise<number | null> {
+  const r = await db("budget_telegram_users?select=telegram_id&person=eq.Maurizio&enabled=eq.true&limit=1");
+  return r?.[0]?.telegram_id ? Number(r[0].telegram_id) : null;
+}
+async function telegram(text: string): Promise<boolean> {
+  const tok = Deno.env.get("TELEGRAM_BOT_TOKEN"), chat = await chatId();
+  if (!tok || !chat) { console.log(JSON.stringify({ telegram: "manca il bot o il numero" })); return false; }
+  // Telegram accetta al massimo 4096 caratteri per messaggio: i testi lunghi si dividono per righe.
+  const parts: string[] = [];
+  let cur = "";
+  for (const line of text.split("\n")) { if ((cur + "\n" + line).length > 3900) { parts.push(cur); cur = line; } else cur = cur ? cur + "\n" + line : line; }
+  if (cur) parts.push(cur);
+  for (const t of parts) {
+    const r = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chat, text: t, disable_web_page_preview: true }) });
+    if (!r.ok) { console.log(JSON.stringify({ telegram: r.status, testo: (await r.text()).slice(0, 200) })); return false; }
+  }
+  return true;
+}
+async function addAlert(kind: string, key: string, text: string, shop?: string, pid?: string, sent = false) {
+  await db("pokemon_alerts?on_conflict=dedupe_key", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify([{ kind, dedupe_key: key, text, shop: shop || null, pid: pid || null, sent_at: sent ? new Date().toISOString() : null }]) });
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return out({ ok: false, error: "solo POST" }, 405);
+  const key = req.headers.get("x-cron-key") || "";
+  const ok = key ? await db("rpc/pokemon_cron_ok", { method: "POST", body: JSON.stringify({ k: key }) }).catch(() => false) : false;
+  if (ok !== true) return out({ ok: false, error: "non autorizzato" }, 403);
+  let b: any = {};
+  try { b = await req.json(); } catch { /* nessun body */ }
+  if (b?.prova) {
+    const sent = await telegram("✅ PokeME: prova degli avvisi dei negozi. Da adesso qui arrivano prezzi sotto soglia, prodotti tornati disponibili e novità.");
+    return out({ ok: sent });
+  }
+
+  const start = new Date().toISOString();
+  const report: Record<string, unknown> = {};
+  // 1) Lettura dei negozi, tutti insieme (ognuno con le sue pagine in fila, distanziate).
+  const read = await Promise.all(SHOPS.map(async (s) => {
+    try { const ps = s.tipo === "shopify" ? await readShopify(s) : await readWoo(s); return { s, ps }; }
+    catch (e) { return { s, ps: null as P[] | null, err: String(e).slice(0, 120) }; }
+  }));
+  if (b?.solo_lettura) {
+    return out({ ok: true, negozi: read.map((x) => ({ negozio: x.s.id, prodotti: x.ps?.length ?? null, errore: (x as any).err || null,
+      lingue: x.ps ? Object.entries(x.ps.reduce((a: any, p) => (a[p.lang] = (a[p.lang] || 0) + 1, a), {})).map(([k, v]) => `${k}:${v}`).join(" ") : null,
+      tipi: x.ps ? Object.entries(x.ps.reduce((a: any, p) => (a[p.kind] = (a[p.kind] || 0) + 1, a), {})).map(([k, v]) => `${k}:${v}`).join(" ") : null,
+      esempi: x.ps?.slice(0, 3).map((p) => `${p.title} · ${money(p.price)} · ${p.available ? "disp" : "esaurito"} · ${p.lang} ${p.kind}`) })) });
+  }
+
+  // 2) I prodotti sorvegliati: sigillati nei Desideri con «watch».
+  const items = await db("rpc/pokemon_watches", { method: "POST", body: "{}" });
+  const watches = (items || []).map((r: any) => ({ id: r.id, name: r.data?.name, w: r.data?.watch })).filter((x: any) => x.w && x.w.shop && x.w.pid);
+
+  for (const { s, ps, err } of read as any[]) {
+    if (!ps) { report[s.id] = `errore: ${err}`; console.log(JSON.stringify({ negozio: s.id, errore: err })); continue; }
+    const old = await db(`pokemon_shop_products?select=pid,price,available&shop=eq.${s.id}`);
+    const prev = new Map((old || []).map((o: any) => [o.pid, o]));
+    const firstRun = prev.size === 0;
+    const now = new Date().toISOString();
+    const fresh: any[] = [], known: any[] = [];
+    let nuovi = 0;
+    const seen = new Set<string>();
+    for (const p of ps) {
+      if (seen.has(p.pid)) continue;
+      seen.add(p.pid);
+      const o: any = prev.get(p.pid);
+      const row: any = { shop: p.shop, pid: p.pid, title: p.title, url: p.url, image: p.image, price: p.price, available: p.available, lang: p.lang, kind: p.kind, preorder: p.preorder, last_seen: now };
+      if (!o) {
+        fresh.push({ ...row, price_changed_at: now, avail_changed_at: now });
+        if (!firstRun && ["it", "ja", "?"].includes(p.lang) && SEALED_KINDS.includes(p.kind)) {
+          nuovi++;
+          await addAlert("new", `new:${p.shop}:${p.pid}`, `🆕 ${p.preorder ? "Preordine" : "Nuovo"} da ${s.nome}: ${p.title} — ${money(p.price)}${p.available ? "" : " (non ancora disponibile)"}\n${p.url}`, p.shop, p.pid);
+        }
+      } else {
+        row.price_changed_at = Number(o.price) !== Number(p.price) ? now : undefined;
+        row.avail_changed_at = o.available !== p.available ? now : undefined;
+        known.push(row);
+      }
+      // Sorvegliati
+      for (const w of watches.filter((x: any) => x.w.shop === p.shop && String(x.w.pid) === p.pid)) {
+        const max = Number(w.w.max) || 0;
+        if (max && p.available && p.price !== null && p.price <= max)
+          await addAlert("under", `under:${w.id}:${p.price}`, `🔻 ${p.title} a ${money(p.price)} da ${s.nome} (vostra soglia ${money(max)})\n${p.url}`, p.shop, p.pid);
+        if (w.w.back && o && !o.available && p.available)
+          await addAlert("back", `back:${w.id}:${now.slice(0, 16)}`, `✅ Di nuovo disponibile da ${s.nome}: ${p.title} — ${money(p.price)}\n${p.url}`, p.shop, p.pid);
+      }
+    }
+    // Salvataggio: i nuovi con la data di prima vista, i già noti senza toccarla.
+    const strip = (r: any) => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined));
+    if (fresh.length) await db("pokemon_shop_products", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(fresh) });
+    // Righe con colonne diverse (date cambiate o no): si salvano a gruppi con le stesse colonne.
+    const groups = new Map<string, any[]>();
+    for (const r of known.map(strip)) { const k = Object.keys(r).sort().join(","); if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(r); }
+    for (const g of groups.values()) await db("pokemon_shop_products", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(g) });
+    // Spariti dall'elenco del negozio: non più disponibili.
+    await db(`pokemon_shop_products?shop=eq.${s.id}&last_seen=lt.${encodeURIComponent(start)}&available=eq.true`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ available: false, avail_changed_at: now }) });
+    report[s.id] = { prodotti: seen.size, nuovi, prima_volta: firstRun };
+  }
+
+  // 3) Invio: di giorno subito; di notte in attesa; alle 8 il messaggio del mattino.
+  const { hour, day } = rome();
+  let inviati = 0;
+  if (hour >= 8 && hour < 23) {
+    const digestKey = `digest:${day}`;
+    const done = await db(`pokemon_alerts?select=id&dedupe_key=eq.${encodeURIComponent(digestKey)}`);
+    const pending = await db("pokemon_alerts?select=id,kind,text&sent_at=is.null&kind=neq.digest&order=id.asc&limit=200");
+    if (!done?.length) {
+      // Messaggio del mattino: avvisi della notte + tutte le novità del giorno prima.
+      const y = rome(new Date(Date.now() - 864e5)).day;
+      const since = new Date(Date.now() - 2 * 864e5).toISOString();
+      const ieri = ((await db(`pokemon_alerts?select=text,created_at&kind=eq.new&created_at=gte.${encodeURIComponent(since)}&order=id.asc&limit=300`)) || [])
+        .filter((a: any) => rome(new Date(a.created_at)).day === y).slice(0, 100);
+      const righe: string[] = [];
+      if (pending?.length) righe.push(`🌙 Stanotte (${pending.length}):`, ...pending.map((a: any) => a.text), "");
+      if (ieri?.length) righe.push(`📋 Novità di ieri (${ieri.length}):`, ...ieri.map((a: any) => a.text.replace(/^🆕 /, "• ")));
+      const testo = righe.length ? `☀️ Buongiorno da PokeME\n\n${righe.join("\n")}` : "";
+      const sent = testo ? await telegram(testo) : true;
+      if (sent) {
+        await addAlert("digest", digestKey, testo || "(niente da segnalare)", undefined, undefined, true);
+        if (pending?.length) await db(`pokemon_alerts?id=in.(${pending.map((a: any) => a.id).join(",")})`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ sent_at: new Date().toISOString() }) });
+        inviati += pending?.length || 0;
+      }
+    } else if (pending?.length) {
+      const testo = pending.length === 1 ? pending[0].text : `PokeME · ${pending.length} avvisi\n\n${pending.map((a: any) => a.text).join("\n\n")}`;
+      if (await telegram(testo)) {
+        await db(`pokemon_alerts?id=in.(${pending.map((a: any) => a.id).join(",")})`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ sent_at: new Date().toISOString() }) });
+        inviati = pending.length;
+      }
+    }
+  }
+  console.log(JSON.stringify({ negozi: report, inviati, ora: hour }));
+  return out({ ok: true, negozi: report, inviati });
+});

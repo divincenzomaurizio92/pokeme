@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -358,7 +358,7 @@ function priceSoon(it) {
 /* ================= COLLEZIONE: OPERAZIONI ================= */
 const itemKey = (i) => [i.card, i.lang, i.variant, i.cond, i.place || '', i.list || ''].join('|');
 const owned = () => state.items.filter((i) => !i.list && !isSealed(i));
-const sealedAll = () => state.items.filter(isSealed);
+const sealedAll = () => state.items.filter((i) => isSealed(i) && !i.list);
 function ownedOf(cardId) { return owned().filter((i) => i.card === cardId); }
 function haveText(cardId) {
   const o = ownedOf(cardId);
@@ -531,7 +531,7 @@ let screen = 'collection';
 function showScreen(name) {
   screen = name;
   document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== 'screen-' + name; });
-  const navName = name === 'wish' ? 'collection' : name;
+  const navName = name === 'wish' || name === 'sets' ? 'collection' : name;
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.s === navName));
   window.scrollTo(0, 0);
   if (name !== 'add') camStop();
@@ -546,6 +546,7 @@ function renderCurrent() {
   else if (screen === 'add') renderAdd();
   else if (screen === 'wish') renderWish();
   else if (screen === 'dex') renderDex();
+  else if (screen === 'shops') renderShops();
   else if (screen === 'more') renderMore();
 }
 function renderAll() { renderCurrent(); }
@@ -570,7 +571,7 @@ function renderTotals() {
     $('totals').innerHTML = own.length || sealedN ? `
       <div class="tot main"><b>${money(total)}</b><span>${label}</span></div>
       <div class="tot"><b>${numFmt.format(cards)}</b><span>carte</span></div>
-      <div class="tot"><b>${numFmt.format(sealedN ? sealedN : sets)}</b><span>${sealedN ? 'sigillati' : 'espansioni'}</span></div>` : '';
+      <button class="tot link" id="tot-sets"><b>${numFmt.format(sets)} ›</b><span>espansioni</span></button>` : '';
   }
 }
 
@@ -700,7 +701,7 @@ function openFilters() {
 function openItem(id) {
   const it = state.items.find((x) => x.id === id);
   if (!it) return;
-  if (isSealed(it)) return openSealed(it);
+  if (isSealed(it)) return it.list === 'wish' && it.watch ? openWatch(it) : openSealed(it);
   let detail = null;
   const L = openLayer('', { onClose: () => { mergeDupes(); renderCurrent(); } });
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
@@ -1176,18 +1177,30 @@ function setRowHtml(s) {
 
 /* ================= DESIDERI E DA SCAMBIARE ================= */
 let wishTab = 'wish';
+function wishPrice(it) { const p = it.watch ? shopByKey.get(it.watch.shop + ':' + it.watch.pid) : null; return p && p.price != null ? Number(p.price) : null; }
+function wishSealedTile(it) {
+  const w = it.watch || {};
+  const p = shopByKey.get(w.shop + ':' + w.pid);
+  const img = (p && p.image) || w.img;
+  const alarm = [w.max ? 'sotto ' + money(w.max) : '', w.back ? 'se torna' : ''].filter(Boolean).join(' · ');
+  return `<button class="tile" data-item="${esc(it.id)}">
+    ${img ? `<img class="img shop-img" src="${esc(thumb(img))}" alt="" loading="lazy">` : sealedLogo(it, 'img')}
+    <div class="cap"><b>${esc(it.name)}</b><span>${esc(SHOP_NAMES[w.shop] || it.shop || '')}${p ? ' · ' + (p.available ? money(Number(p.price)) : 'esaurito') : ''}</span><span>${alarm ? 'Avviso ' + esc(alarm) : '&nbsp;'}</span></div>
+  </button>`;
+}
 function renderWish() {
   const list = wishTab === 'wish'
     ? state.items.filter((i) => i.list === 'wish').sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
     : owned().filter((i) => i.trade).sort((a, b) => a.name.localeCompare(b.name, 'it'));
   let value = 0;
-  for (const it of list) value += itemValue(it) || 0;
-  $('wish-totals').innerHTML = list.length ? `<div class="tot main"><b>${money(value)}</b><span>${wishTab === 'wish' ? 'per prenderle tutte' : 'valore'}</span></div><div class="tot"><b>${numFmt.format(list.reduce((s, i) => s + (wishTab === 'wish' ? 1 : i.qty || 1), 0))}</b><span>carte</span></div>` : '';
-  $('wish-grid').innerHTML = list.map((it) => tileHtml(it, wishTab === 'wish' && ownedOf(it.card).length ? `<span style="color:var(--red-dark);font-weight:600">Già in collezione</span>` : '')).join('');
+  for (const it of list) value += (isSealed(it) ? wishPrice(it) : itemValue(it)) || 0;
+  const wishN = list.reduce((s, i) => s + (wishTab === 'wish' ? 1 : i.qty || 1), 0);
+  $('wish-totals').innerHTML = list.length ? `<div class="tot main"><b>${money(value)}</b><span>${wishTab === 'wish' ? 'per prendere tutto' : 'valore'}</span></div><div class="tot"><b>${numFmt.format(wishN)}</b><span>${wishTab === 'wish' ? (wishN === 1 ? 'desiderio' : 'desideri') : wishN === 1 ? 'carta' : 'carte'}</span></div>` : '';
+  $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : tileHtml(it, wishTab === 'wish' && ownedOf(it.card).length ? `<span style="color:var(--red-dark);font-weight:600">Già in collezione</span>` : ''))).join('');
   const empty = $('wish-empty');
   empty.hidden = list.length > 0;
   empty.innerHTML = wishTab === 'wish'
-    ? '<b>Nessun desiderio</b>Da Espansioni toccate una carta mancante e scegliete «Nei desideri», oppure in Aggiungi scegliete «Dove: Desideri».'
+    ? '<b>Nessun desiderio</b>Carte: da Espansioni toccate una carta mancante e scegliete «Nei desideri». Sigillati: in Negozi toccate un prodotto e scegliete «Avvisami».'
     : '<b>Niente da scambiare</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
 }
 
@@ -1694,7 +1707,9 @@ let colKind = pref('colKind', 'cards');
 let sF = { type: '', set: '', lang: '', place: '', shop: '', sort: 'recent' };
 const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const dateIt = (s) => { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}/${m}/${y}`; };
-function sealedUnit(it) { return it.value != null ? it.value : it.paid != null ? it.paid : null; }
+/* Valore di un sigillato: dai negozi collegati, poi quello scritto a mano, poi il prezzo pagato. */
+function sealedSrc(it) { return shopValue(it) != null ? 'shop' : it.value != null ? 'manual' : it.paid != null ? 'paid' : null; }
+function sealedUnit(it) { const s = shopValue(it); return s != null ? s : it.value != null ? it.value : it.paid != null ? it.paid : null; }
 function sealedValue(it) { const u = sealedUnit(it); return u == null ? null : u * (it.qty || 1); }
 function sealedName(type, setId) {
   const s = setId ? setInfo(setId) : null;
@@ -1717,7 +1732,7 @@ function sealedTileHtml(it) {
     ${sealedLogo(it, 'img')}
     ${(it.qty || 1) > 1 ? `<span class="qty">×${it.qty}</span>` : ''}
     ${it.lang !== 'it' ? `<span class="flag">${LANG_SHORT[it.lang]}</span>` : ''}
-    <div class="cap"><b>${esc(it.name)}</b><span>${esc(SEALED_LABEL[it.type] || '')}</span><span>${v != null ? money(v) + (it.value == null ? ' <i class="paidmark">pagato</i>' : '') : '&nbsp;'}</span></div>
+    <div class="cap"><b>${esc(it.name)}</b><span>${esc(SEALED_LABEL[it.type] || '')}</span><span>${v != null ? money(v) + (sealedSrc(it) === 'paid' ? ' <i class="paidmark">pagato</i>' : '') : '&nbsp;'}</span></div>
   </button>`;
 }
 function sealedList() {
@@ -1908,7 +1923,7 @@ function openSealed(it) {
           <b>${esc(it.name)}</b>
           <div class="m">${esc(SEALED_LABEL[it.type] || '')} · ${esc(LANGS[it.lang])}</div>
           <div class="m">${esc(s ? s.name : 'Nessuna / più espansioni')}</div>
-          <div class="m" style="margin-top:8px">Valore${(it.qty || 1) > 1 ? ' a pezzo' : ''}<br><span class="price">${money(unit)}</span>${it.value == null ? '<br><span class="paidmark">è il prezzo pagato: scrivete il valore attuale</span>' : it.valueAt ? `<br>aggiornato il ${new Date(it.valueAt).toLocaleDateString('it-IT')}` : ''}</div>
+          <div class="m" style="margin-top:8px">Valore${(it.qty || 1) > 1 ? ' a pezzo' : ''}<br><span class="price">${money(unit)}</span>${sealedSrc(it) === 'shop' ? '<br>dai negozi collegati' : sealedSrc(it) === 'paid' ? '<br><span class="paidmark">è il prezzo pagato: collegatelo ai negozi o scrivete il valore</span>' : it.valueAt ? `<br>aggiornato il ${new Date(it.valueAt).toLocaleDateString('it-IT')}` : ''}</div>
           ${gain != null ? `<div class="m gain ${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}${pct != null ? ` (${pct >= 0 ? '+' : ''}${pct}%)` : ''}</div>` : ''}
         </div>
       </div>
@@ -1925,6 +1940,7 @@ function openSealed(it) {
         <div class="field"><label for="so-shop">Negozio</label><input id="so-shop" type="text" value="${esc(it.shop || '')}"></div>
         <div class="field"><label for="so-date">Data d'acquisto</label><input id="so-date" type="date" value="${esc(it.date || '')}"></div>
       </div>
+      ${linksHtml(it)}
       <div class="field"><label for="so-place">Posizione</label><select id="so-place">${placeOptions(it.place)}</select></div>
       <div class="field"><label for="so-notes">Note</label><textarea id="so-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>
       <div class="sheet-actions"><button class="btn danger" data-sdel>Elimina</button><button class="btn primary" data-close>Fatto</button></div>`;
@@ -1943,6 +1959,13 @@ function openSealed(it) {
       it.qty = n; touch(); draw();
     } else if (e.target.closest('#so-set')) pickSealedSet(it.lang, (id) => { it.setId = id; if (autoName) it.name = sealedName(it.type, id); touch(); draw(); });
     else if (e.target.closest('[data-sdel]')) removeItem(it, true);
+    else if (e.target.closest('#so-link')) {
+      if (!shopProds) { toast('I negozi non sono ancora caricati: accedi in Altro e riprova.'); loadShops(); return; }
+      openLinkPicker(it, draw);
+    } else if (e.target.closest('[data-unlink]')) {
+      const k = e.target.closest('[data-unlink]').dataset.unlink;
+      it.links = (it.links || []).filter((l) => l.shop + ':' + l.pid !== k); touch(); draw();
+    }
   });
   L.sheet.addEventListener('change', (e) => {
     const id = e.target.id, v = e.target.value;
@@ -1957,6 +1980,234 @@ function openSealed(it) {
     if (id === 'so-date') { it.date = v; touch(); }
   });
   L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'so-notes') { it.notes = e.target.value; touch(); } }, 400));
+}
+
+/* ================= NEGOZI =================
+   I prodotti Pokémon dei negozi, letti ogni 30 minuti su DR HUB (funzione pokemon-negozi).
+   «Avvisami» crea un sigillato nei Desideri con watch {shop, pid, max, back}: gli avvisi arrivano su Telegram.
+   I sigillati della collezione si possono collegare ai prodotti: il valore diventa il prezzo più basso tra quelli collegati. */
+const SHOP_NAMES = { pandaroni: 'Pandaroni', korekuta: 'Korekuta', funside: 'Funside', cardgameclub: 'CardGameClub', pokipair: 'PokiPair', imaginedyouth: 'Imagined Youth' };
+const SHOP_LANG = { it: 'ITA', ja: 'JAP', en: 'ENG', zh: 'CIN', ko: 'COR' };
+const SHOP_KINDS = [['sealed', 'Sigillati'], ['etb', 'ETB'], ['box', 'Box'], ['pack', 'Bustine'], ['blister', 'Blister'], ['tin', 'Tin'], ['premium', 'Premium'], ['', 'Tutto']];
+const SHOP_SEALED = ['box', 'etb', 'pack', 'blister', 'tin', 'premium'];
+let shopProds = null, shopAt = 0, shopLoading = null, shopByKey = new Map(), shopFirst = {};
+let shF = { lang: pref('shopLang', 'it'), kind: 'sealed', shop: '', avail: pref('shopAvail', false), sort: 'new' };
+let shLimit = 60;
+const shopKey = (p) => p.shop + ':' + p.pid;
+const normTxt = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function thumb(url) {
+  if (!url) return '';
+  if (/cdn\.shopify\.com|\/cdn\/shop\//.test(url)) return url + (url.includes('?') ? '&' : '?') + 'width=240';
+  return url;
+}
+function setShops(d, at) {
+  shopProds = d; shopAt = at;
+  shopByKey = new Map(d.map((p) => [shopKey(p), p]));
+  shopFirst = {};
+  for (const p of d) { const t = Date.parse(p.first_seen); if (!shopFirst[p.shop] || t < shopFirst[p.shop]) shopFirst[p.shop] = t; }
+}
+/* «Nuovo»: comparso dopo il primo controllo del negozio, negli ultimi 3 giorni. */
+const isNewProd = (p) => { const t = Date.parse(p.first_seen); return t - (shopFirst[p.shop] || t) > 3600e3 && Date.now() - t < 3 * DAY; };
+async function fetchShops() {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from('pokemon_shop_products').select('shop,pid,title,url,image,price,available,lang,kind,preorder,first_seen').order('shop').order('pid').range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) break;
+  }
+  return out;
+}
+function loadShops(force) {
+  if (shopLoading) return shopLoading;
+  shopLoading = (async () => {
+    if (!shopProds) { const c = await idbGet('cache', 'shops'); if (c && c.data) setShops(c.data, c.at); }
+    if (typeof sb !== 'undefined' && sb && cloudUser && navigator.onLine && (force || Date.now() - shopAt > 10 * 60000)) {
+      try { const d = await fetchShops(); setShops(d, Date.now()); idbPut('cache', 'shops', { at: shopAt, data: d }); } catch (e) { console.warn('negozi', e); }
+    }
+    return shopProds;
+  })().finally(() => { shopLoading = null; });
+  return shopLoading;
+}
+const watchOf = (p) => state.items.find((i) => isSealed(i) && i.list === 'wish' && i.watch && i.watch.shop === p.shop && String(i.watch.pid) === String(p.pid));
+function shopValue(it) {
+  if (!it.links || !it.links.length) return null;
+  const ps = it.links.map((l) => shopByKey.get(l.shop + ':' + l.pid)).filter((p) => p && p.price != null);
+  if (!ps.length) return null;
+  const av = ps.filter((p) => p.available);
+  return Math.min(...(av.length ? av : ps).map((p) => Number(p.price)));
+}
+function shopList() {
+  if (!shopProds) return [];
+  const words = normTxt($('shop-q').value).split(/\s+/).filter(Boolean);
+  const list = shopProds.filter((p) => {
+    if (shF.lang && p.lang !== shF.lang) return false;
+    if (shF.kind === 'sealed' ? !SHOP_SEALED.includes(p.kind) : shF.kind && p.kind !== shF.kind) return false;
+    if (shF.shop && p.shop !== shF.shop) return false;
+    if (shF.avail && !p.available) return false;
+    if (words.length) { const t = normTxt(p.title); if (!words.every((w) => t.includes(w))) return false; }
+    return true;
+  });
+  if (shF.sort === 'cheap') list.sort((a, b) => (a.price == null) - (b.price == null) || Number(a.price) - Number(b.price));
+  else list.sort((a, b) => (b.available - a.available) || Date.parse(b.first_seen) - Date.parse(a.first_seen) || a.title.localeCompare(b.title, 'it'));
+  return list;
+}
+function shopRow(p) {
+  const w = watchOf(p);
+  const bits = [esc(SHOP_NAMES[p.shop] || p.shop), SHOP_LANG[p.lang] || '', p.preorder ? 'preordine' : '', isNewProd(p) ? '<i class="newmark">nuovo</i>' : '', w ? '<i class="watchmark">avviso attivo</i>' : ''].filter(Boolean);
+  return `<button class="lrow shop-row" data-prod="${esc(shopKey(p))}">
+    ${p.image ? `<img class="pimg" src="${esc(thumb(p.image))}" alt="" loading="lazy">` : '<span class="pimg"></span>'}
+    <span class="t"><b>${esc(p.title)}</b><span>${bits.join(' · ')}</span></span>
+    <span class="r">${p.price != null ? money(Number(p.price)) : '—'}<small class="${p.available ? 'ok' : 'ko'}">${p.available ? 'disponibile' : 'esaurito'}</small></span>
+  </button>`;
+}
+function renderShops() {
+  $('shop-lang').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.l === shF.lang));
+  $('shop-kind').innerHTML = SHOP_KINDS.map(([k, t]) => `<button class="chip${shF.kind === k ? ' on' : ''}" data-kind="${k}">${t}</button>`).join('');
+  $('shop-shop').innerHTML = `<option value="">Tutti i negozi</option>` + Object.entries(SHOP_NAMES).map(([k, n]) => `<option value="${k}"${shF.shop === k ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  $('shop-avail').checked = shF.avail;
+  $('shop-sort').value = shF.sort;
+  const info = $('shop-info'), empty = $('shop-empty');
+  if (!shopProds) {
+    $('shop-list').innerHTML = ''; $('shop-more').innerHTML = '';
+    empty.hidden = false;
+    empty.innerHTML = cloudUser ? '<b>Carico i negozi…</b>' : '<b>Negozi non disponibili</b>Accedi in Altro → Collezione condivisa per vedere i prodotti dei negozi.';
+    info.textContent = '';
+    if (cloudUser && !shopLoading) loadShops().then(() => { if (screen === 'shops' && shopProds) renderShops(); });
+    return;
+  }
+  const list = shopList();
+  const watched = state.items.filter((i) => isSealed(i) && i.list === 'wish' && i.watch).length;
+  info.textContent = `${numFmt.format(list.length)} prodotti · ${Object.keys(SHOP_NAMES).length} negozi · aggiornati alle ${new Date(shopAt).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}${watched ? ` · ${watched} con avviso` : ''}`;
+  $('shop-list').innerHTML = list.slice(0, shLimit).map(shopRow).join('');
+  $('shop-more').innerHTML = list.length > shLimit ? `<button class="btn ghost wide" id="shop-morebtn">Mostra altri (${numFmt.format(list.length - shLimit)})</button>` : '';
+  empty.hidden = list.length > 0;
+  empty.innerHTML = '<b>Nessun prodotto con questi filtri</b>';
+  if (Date.now() - shopAt > 10 * 60000 && cloudUser && !shopLoading) loadShops().then(() => { if (screen === 'shops') renderShops(); });
+}
+function newWatch(p, max, back) {
+  const now = Date.now();
+  const it = { id: uid(), kind: 'sealed', list: 'wish', type: SHOP_SEALED.includes(p.kind) ? p.kind : 'premium', lang: ['it', 'en', 'ja'].includes(p.lang) ? p.lang : 'it', setId: null,
+    name: p.title, qty: 1, paid: null, value: null, valueAt: 0, date: '', notes: '', shop: SHOP_NAMES[p.shop] || p.shop,
+    watch: { shop: p.shop, pid: String(p.pid), max, back, url: p.url, img: p.image || '' }, addedAt: now, updatedAt: now };
+  state.items.push(it);
+  saveState();
+  return it;
+}
+function watchFields(max, back, price) {
+  return `<div class="field"><label for="wt-max">Avvisami se scende sotto (€)</label><input id="wt-max" type="text" inputmode="decimal" value="${esc(moneyInput(max))}" placeholder="${price != null ? 'Ora costa ' + esc(moneyInput(Number(price))) : 'Es. 45'}"></div>
+    <div class="toggle-row"><span>Avvisami quando torna disponibile</span><label class="switch"><input type="checkbox" id="wt-back"${back ? ' checked' : ''}><i></i></label></div>
+    <p class="hint">Gli avvisi arrivano su Telegram a Maurizio. Di notte (23–8) aspettano il messaggio delle 8.</p>`;
+}
+function prodHead(p, fallback) {
+  const img = (p && p.image) || (fallback && fallback.img);
+  const url = (p && p.url) || (fallback && fallback.url);
+  return `<div class="big-card">
+      ${img ? `<img class="cimg shop-big" src="${esc(img)}" alt="">` : '<div class="cimg sealed-box"></div>'}
+      <div class="t">
+        <b>${esc(p ? p.title : fallback.name)}</b>
+        <div class="m">${esc(SHOP_NAMES[p ? p.shop : fallback.shop] || '')}${p && SHOP_LANG[p.lang] ? ' · ' + SHOP_LANG[p.lang] : ''}${p && p.preorder ? ' · preordine' : ''}</div>
+        ${p ? `<div class="m" style="margin-top:8px"><span class="price">${p.price != null ? money(Number(p.price)) : '—'}</span><br><span class="${p.available ? 'okmark' : 'komark'}">${p.available ? 'Disponibile' : 'Esaurito'}</span></div>` : '<div class="m">Il prodotto non è più nell\'elenco del negozio.</div>'}
+        ${url ? `<a class="btn ghost small" href="${esc(url)}" target="_blank" rel="noopener" style="margin-top:8px">Apri nel negozio</a>` : ''}
+      </div>
+    </div>`;
+}
+function openProduct(p) {
+  const w = watchOf(p);
+  if (w) return openWatch(w);
+  const L = openLayer('', { onClose: () => renderCurrent() });
+  L.sheet.innerHTML = `${sheetHead('Prodotto')}${prodHead(p)}${watchFields(null, !p.available, p.price)}
+    <div class="sheet-actions"><button class="btn ghost" data-close>Chiudi</button><button class="btn primary" id="wt-save">Avvisami</button></div>`;
+  L.sheet.querySelector('#wt-save').onclick = () => {
+    const m = parseMoney(L.sheet.querySelector('#wt-max').value);
+    if (Number.isNaN(m)) return toast('Scrivi un prezzo, per esempio 49,90.');
+    const back = L.sheet.querySelector('#wt-back').checked;
+    if (m == null && !back) return toast('Scrivi un prezzo o attiva «quando torna disponibile».');
+    newWatch(p, m, back);
+    toast('Avviso salvato: lo trovi in Collezione → Desideri.');
+    closeLayer();
+  };
+}
+function openWatch(it) {
+  const L = openLayer('', { onClose: () => renderCurrent() });
+  const touch = () => { it.updatedAt = Date.now(); saveState(); };
+  const p = shopByKey.get(it.watch.shop + ':' + it.watch.pid);
+  L.sheet.innerHTML = `${sheetHead(it.name)}${prodHead(p, { img: it.watch.img, url: it.watch.url, name: it.name, shop: it.watch.shop })}${watchFields(it.watch.max, it.watch.back, p && p.price)}
+    <div class="field"><label for="wt-notes">Note</label><textarea id="wt-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>
+    <div class="sheet-actions"><button class="btn danger" id="wt-del">Togli avviso</button><button class="btn ghost" id="wt-buy">L'ho comprato</button><button class="btn primary" data-close>Fatto</button></div>`;
+  L.sheet.addEventListener('change', (e) => {
+    if (e.target.id === 'wt-max') {
+      const m = parseMoney(e.target.value);
+      if (Number.isNaN(m)) return toast('Scrivi un prezzo, per esempio 49,90.');
+      it.watch = { ...it.watch, max: m }; touch();
+    }
+    if (e.target.id === 'wt-back') { it.watch = { ...it.watch, back: e.target.checked }; touch(); }
+  });
+  L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'wt-notes') { it.notes = e.target.value; touch(); } }, 400));
+  L.sheet.querySelector('#wt-del').onclick = () => removeItem(it, true);
+  L.sheet.querySelector('#wt-buy').onclick = () => {
+    it.list = ''; it.paid = p && p.price != null ? Number(p.price) : null; it.date = localDate();
+    it.links = [{ shop: it.watch.shop, pid: it.watch.pid }];
+    delete it.watch;
+    touch();
+    toast('Spostato nei sigillati della collezione. Controlla il prezzo pagato.');
+    closeLayer().then(() => openSealed(it));
+  };
+}
+/* Collegare un sigillato della collezione ai prodotti dei negozi (per il valore). */
+function linkScore(words, p) {
+  const t = normTxt(p.title);
+  let s = 0;
+  for (const w of words) if (t.includes(w)) s += w.length > 3 ? 2 : 1;
+  return s;
+}
+function openLinkPicker(it, done) {
+  const L = openLayer('');
+  const start = normTxt([it.setId ? setNameOf(it) : '', SEALED_LABEL[it.type] === 'ETB' ? 'etb' : '', it.name.split('·').pop()].join(' ')).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w, i, a) => w && a.indexOf(w) === i).join(' ');
+  L.sheet.innerHTML = `${sheetHead('Collega ai negozi')}
+    <div class="searchbar"><input id="lk-q" type="search" value="${esc(start)}" autocomplete="off" aria-label="Cerca il prodotto"></div>
+    <p class="hint">Tocca il prodotto uguale al vostro (ritocca per scollegarlo). Il valore diventa il prezzo più basso tra i prodotti collegati, disponibili se ce ne sono.</p>
+    <div class="list" id="lk-list"></div>`;
+  const draw = () => {
+    const words = normTxt(L.sheet.querySelector('#lk-q').value).split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !['pokemon', 'the', 'di', 'da', 'del', 'card', 'game'].includes(w));
+    const linked = new Set((it.links || []).map((l) => l.shop + ':' + l.pid));
+    const list = (shopProds || []).filter((p) => SHOP_SEALED.includes(p.kind) || linked.has(shopKey(p)))
+      .map((p) => [p, linkScore(words, p) + (p.lang === it.lang ? 1 : 0) + (p.kind === it.type ? 1 : 0)])
+      .filter(([p, s]) => s > 1 || linked.has(shopKey(p)))
+      .sort((a, b) => linked.has(shopKey(b[0])) - linked.has(shopKey(a[0])) || b[1] - a[1] || b[0].available - a[0].available).slice(0, 40);
+    L.sheet.querySelector('#lk-list').innerHTML = list.length ? list.map(([p]) => shopRow(p).replace('class="lrow shop-row"', `class="lrow shop-row${linked.has(shopKey(p)) ? ' open' : ''}"`)).join('') : '<p class="hint">Nessun prodotto trovato: prova con meno parole.</p>';
+  };
+  draw();
+  L.sheet.querySelector('#lk-q').addEventListener('input', debounce(draw, 200));
+  L.sheet.querySelector('#lk-list').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-prod]');
+    if (!b) return;
+    const [shop, pid] = b.dataset.prod.split(':');
+    const links = it.links || [];
+    const i = links.findIndex((l) => l.shop === shop && String(l.pid) === pid);
+    if (i >= 0) links.splice(i, 1); else links.push({ shop, pid });
+    it.links = links;
+    it.updatedAt = Date.now(); saveState();
+    draw();
+    if (done) done();
+  });
+}
+function linksHtml(it) {
+  const rows = (it.links || []).map((l) => {
+    const p = shopByKey.get(l.shop + ':' + l.pid);
+    return `<div class="lrow static"><span class="t"><b>${esc(p ? p.title : 'Prodotto non più in elenco')}</b><span>${esc(SHOP_NAMES[l.shop] || l.shop)}${p ? ' · ' + (p.available ? 'disponibile' : 'esaurito') : ''}</span></span><span class="r">${p && p.price != null ? money(Number(p.price)) : '—'}</span><button class="mini-btn" data-unlink="${esc(l.shop + ':' + l.pid)}" aria-label="Scollega">×</button></div>`;
+  }).join('');
+  return `<div class="field"><label>Prezzo nei negozi</label>${rows ? `<div class="list">${rows}</div>` : ''}<button class="btn ghost small" id="so-link" style="margin-top:6px">${rows ? 'Collega altri' : 'Collega ai negozi'}</button></div>`;
+}
+function bindShops() {
+  $('shop-q').addEventListener('input', debounce(() => { shLimit = 60; renderShops(); }, 200));
+  $('shop-lang').addEventListener('click', (e) => { const b = e.target.closest('[data-l]'); if (b) { shF.lang = b.dataset.l; setPref('shopLang', shF.lang); shLimit = 60; renderShops(); } });
+  $('shop-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-kind]'); if (b) { shF.kind = b.dataset.kind; shLimit = 60; renderShops(); } });
+  $('shop-shop').addEventListener('change', (e) => { shF.shop = e.target.value; shLimit = 60; renderShops(); });
+  $('shop-avail').addEventListener('change', (e) => { shF.avail = e.target.checked; setPref('shopAvail', shF.avail); shLimit = 60; renderShops(); });
+  $('shop-sort').addEventListener('change', (e) => { shF.sort = e.target.value; shLimit = 60; renderShops(); });
+  $('shop-more').addEventListener('click', (e) => { if (e.target.closest('#shop-morebtn')) { shLimit += 60; renderShops(); } });
+  $('shop-list').addEventListener('click', (e) => { const b = e.target.closest('[data-prod]'); if (b) { const p = shopByKey.get(b.dataset.prod); if (p) openProduct(p); } });
 }
 
 /* ================= POKÉDEX =================
@@ -2202,7 +2453,7 @@ function backupCsv() {
   const head = ['Tipo', 'Nome', 'Espansione', 'Numero', 'Lingua', 'Variante', 'Condizione', 'Quantità', 'Posizione', 'Rarità', 'Prezzo pagato', 'Valore a copia', 'Valore totale', 'Lista', 'Da scambiare', 'Negozio', 'Data acquisto', 'Note'];
   const rows = state.items.map((it) => (isSealed(it)
     ? ['Sigillato · ' + (SEALED_LABEL[it.type] || ''), it.name, it.setId ? setNameOf(it) : '', '', LANGS[it.lang], '', '', it.qty || 1, it.place, '',
-      num(it.paid), num(sealedUnit(it)), num(sealedValue(it)), 'Collezione', '', it.shop, dateIt(it.date), it.notes]
+      num(it.paid), num(sealedUnit(it)), it.list ? '' : num(sealedValue(it)), it.list === 'wish' ? 'Desideri' : 'Collezione', '', it.shop, dateIt(it.date), it.notes]
     : ['Carta', it.name, setNameOf(it), it.n, LANGS[it.lang], VARIANTS[it.variant] || it.variant, it.cond, it.list ? '' : it.qty || 1, it.place, rarLabel(it.rarity),
       num(it.paid), num(unitValue(it)), it.list ? '' : num(itemValue(it)), it.list === 'wish' ? 'Desideri' : 'Collezione', it.trade ? 'sì' : '', '', '', it.notes]));
   download(`PokeME ${today()}.csv`, '\ufeff' + [head, ...rows].map((r) => r.map(cell).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
@@ -2260,6 +2511,9 @@ function bind() {
   $('col-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b && b.dataset.k !== colKind) { colKind = b.dataset.k; setPref('colKind', colKind); colLimit = 120; renderCurrent(); } });
   bindSealedAdd();
   bindBulk();
+  bindShops();
+  $('totals').addEventListener('click', (e) => { if (e.target.closest('#tot-sets')) showScreen('sets'); });
+  $('sets-back').onclick = () => showScreen('collection');
   bindPhoto();
   $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
   document.querySelectorAll('.col-tabs').forEach((el) => el.addEventListener('click', (e) => {
@@ -2372,6 +2626,7 @@ async function init() {
   loadIndex('x').then(() => renderCurrent()).catch(() => {});
   if (state.items.some((i) => i.lang === 'ja')) loadIndex('ja').then(() => renderCurrent()).catch(() => {});
   setTimeout(() => { refreshPrices(false); enrichMissing(); }, 2500);
+  setTimeout(() => loadShops().then(() => { if (['collection', 'wish', 'shops'].includes(screen)) renderCurrent(); }), 3500);
   checkUpdate();
 }
 init();
