@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1391,19 +1391,37 @@ function bulkUndo() {
 /* Fine mucchio: le carte divise per espansione, per separarle fisicamente. */
 function openBulkSummary() {
   const by = new Map();
-  for (const e of rz.session) { if (!by.has(e.setId)) by.set(e.setId, []); by.get(e.setId).push(e.n); }
-  const rows = [...by.entries()].map(([id, nums]) => ({ s: setInfo(id) || { id, name: id, order: -1 }, nums: nums.sort(numSort) })).sort((a, b) => b.s.order - a.s.order);
+  for (const e of rz.session) { if (!by.has(e.setId)) by.set(e.setId, []); by.get(e.setId).push(e); }
+  const rows = [...by.entries()].map(([id, list]) => ({ id, s: setInfo(id) || { id, name: id, order: -1 }, list })).sort((a, b) => b.s.order - a.s.order);
   const tot = rz.session.length;
+  // Le carte di un'espansione del mucchio: una casella per carta, con quante copie sono entrate in questo mucchio.
+  const cardsHtml = (list) => {
+    const cnt = new Map();
+    for (const e of list) cnt.set(e.id, (cnt.get(e.id) || 0) + 1);
+    const items = [...cnt.keys()].map((id) => state.items.find((i) => i.id === id)).filter(Boolean).sort((x, y) => numSort(x.n, y.n));
+    return `<div class="grid bz-cards">${items.map((it) => `<button class="tile" data-bzitem="${esc(it.id)}">${imgTag(it.img, 'img', 'low', it.name)}<div class="cap"><b>${esc(it.name)}</b><span>${esc(it.n)} · ${esc(VARIANTS[it.variant] || it.variant)}</span><span>${cnt.get(it.id) > 1 ? '×' + cnt.get(it.id) + ' in questo mucchio' : ''}</span></div></button>`).join('')}</div>`;
+  };
   const L = openLayer(`${sheetHead('Fine mucchio')}
-    <p class="hint">${tot} ${tot === 1 ? 'carta' : 'carte'} in ${rows.length} ${rows.length === 1 ? 'espansione' : 'espansioni'}. Ecco come dividerle:</p>
-    <div class="list">${rows.map(({ s, nums }) => `<div class="lrow static">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${nums.map(esc).join(', ')}</span></span><span class="r">${nums.length}</span></div>`).join('')}</div>
+    <p class="hint">${tot} ${tot === 1 ? 'carta' : 'carte'} in ${rows.length} ${rows.length === 1 ? 'espansione' : 'espansioni'}. Tocca un'espansione per vederne le carte.</p>
+    <div class="list">${rows.map(({ id, s, list }) => `<button class="lrow" data-bzset="${esc(id)}">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${[...new Set(list.map((e) => e.n))].sort(numSort).map(esc).join(', ')}</span></span><span class="r">${list.length}</span></button><div class="bz-open" data-bzbox="${esc(id)}" hidden></div>`).join('')}</div>
     <div class="sheet-actions"><button class="btn ghost" data-close>Continua il mucchio</button><button class="btn primary" id="bz-new">Nuovo mucchio</button></div>`, { full: true });
   L.sheet.addEventListener('click', async (e) => {
+    const row = e.target.closest('[data-bzset]'), card = e.target.closest('[data-bzitem]');
+    if (row) {
+      const box = L.sheet.querySelector(`[data-bzbox="${CSS.escape(row.dataset.bzset)}"]`);
+      const open = box.hidden;
+      if (open) box.innerHTML = cardsHtml(rows.find((r) => r.id === row.dataset.bzset).list);
+      box.hidden = !open;
+      row.classList.toggle('open', open);
+      return;
+    }
+    if (card) { const it = state.items.find((i) => i.id === card.dataset.bzitem); if (it) openItem(it); return; }
     if (e.target.id !== 'bz-new') return;
     rz.session = []; rz.last = null; rz.fixSet = null; saveBulkSession();
+    cam.lastAdded = []; cam.blocks = [];
     await closeLayer();
     $('bz-last').innerHTML = '';
-    renderBulk();
+    renderAdd();
     toast('Pronto per un nuovo mucchio.');
   });
 }
@@ -1474,7 +1492,7 @@ async function camStart() {
     $('ph-cam').classList.remove('nocam');
   } catch (e) {
     $('ph-cam').classList.add('nocam');
-    $('ph-msg').innerHTML = `<p class="hint">${e && e.name === 'NotAllowedError' ? 'Chrome non ha il permesso della fotocamera: concedilo dal lucchetto accanto all\'indirizzo, oppure usa «Scegli una foto».' : 'Fotocamera non disponibile: usa «Scegli una foto».'}</p>`;
+    $('ph-msg').innerHTML = `<p class="hint">${e && e.name === 'NotAllowedError' ? 'Chrome non ha il permesso della fotocamera: concedilo dal lucchetto accanto all\'indirizzo, oppure usa «Dalla galleria».' : 'Fotocamera non disponibile: usa «Dalla galleria».'}</p>`;
   } finally { cam.starting = false; }
 }
 function camStop() {
@@ -1497,9 +1515,9 @@ function renderPhoto() {
     box.innerHTML = `<div class="ph-cam" id="ph-cam"><video id="ph-video" playsinline muted autoplay></video><div class="ph-frame"></div>
         <div class="ph-busy" id="ph-busy" hidden></div></div>
       <div class="ph-bar">
-        <button class="btn ghost rev-btn" id="ph-rev" aria-label="Le carte della prossima foto sono Reverse">R</button>
+        <div class="ph-side"><button class="btn ghost rev-btn" id="ph-rev" aria-label="Le carte della prossima foto sono Reverse">R</button></div>
         <button class="shutter" id="ph-shot" aria-label="Scatta"></button>
-        <label class="btn ghost small ph-file">Scegli una foto<input type="file" id="ph-file" accept="image/*" hidden></label>
+        <div class="ph-side right"><label class="btn ghost small ph-file">Dalla galleria<input type="file" id="ph-file" accept="image/*" hidden></label></div>
       </div>
       <div id="ph-msg"></div>
       <div id="ph-last"></div>
@@ -1515,9 +1533,9 @@ function renderPhoto() {
   $('ph-msg').dataset.login = cloudUser ? '' : '1';
   $('ph-last').innerHTML = cam.lastAdded.length ? `<p class="hint">Dall'ultima foto: ${cam.lastAdded.length} ${cam.lastAdded.length === 1 ? 'carta aggiunta' : 'carte aggiunte'}</p>${cam.lastAdded.map((a) => flashHtml(a.c, a.setId, a.variant, a, 'ph:' + a.item.id)).join('')}` : '';
   $('ph-res').innerHTML = cam.blocks.map((b, k) => `<div class="ph-block" data-blk="${k}"><p class="hint"><b>Da scegliere</b> · letto «${esc(b.read)}»${b.unsure ? ' (poco leggibile)' : ''}</p>${b.many ? bulkCandidatesHtml(b.many).replace(/data-bpick=/g, `data-blk="${k}" data-bpick=`) : `<p class="empty">${esc(b.none)}</p>`}
-    <div class="row"><button class="btn ghost small" data-blkfix="${k}">Scrivila io</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`).join('');
+    <div class="row"><button class="btn ghost small" data-blkfix="${k}">Inserisci a mano</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`).join('');
   const tot = rz.session.length;
-  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="ph-end">Fine mucchio</button></div></div>` : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso. Puoi scattare la foto dopo anche mentre legge.</p>';
+  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="ph-end">Fine mucchio</button></div></div>` : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Puoi scattare la foto dopo anche mentre legge.</p>';
   if (photoActive()) camStart();
 }
 async function scanCall(b64, modello) {
@@ -1635,7 +1653,7 @@ function bindPhoto() {
     }
     if (drop) { cam.blocks.splice(Number(drop.dataset.blkdrop), 1); renderPhoto(); return; }
     const id = e.target.closest('button') && e.target.closest('button').id;
-    if (id === 'ph-shot') shootNow();
+    if (id === 'ph-shot' || (e.target.closest('#ph-cam') && cam.stream)) shootNow();
     else if (id === 'ph-rev') { rz.rev = !rz.rev; renderPhoto(); }
     else if (id === 'ph-end') openBulkSummary();
   });

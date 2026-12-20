@@ -311,3 +311,12 @@ input[type=date] { width: 100%; padding: 10px 12px; border: 1.5px solid var(--li
 .shutter:active { transform: scale(0.94); }
 .ph-file { text-align: center; cursor: pointer; }
 .ph-block { border: 1.5px solid var(--line); border-radius: var(--radius); padding: 8px; margin-bottom: 10px; background: var(--card); }
+.ph-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.ph-bar > * { flex: none; }
+.ph-side { display: flex; }
+.ph-side.right { justify-content: flex-end; }
+.shutter { width: 84px; height: 84px; flex: none !important; }
+.ph-cam { cursor: pointer; }
+.lrow.open { border-color: var(--ink); }
+.bz-open { margin: -2px 0 10px; }
+.bz-cards { grid-template-columns: repeat(3, 1fr); }
