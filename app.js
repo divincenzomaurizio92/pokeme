@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -534,8 +534,9 @@ function showScreen(name) {
   const navName = name === 'wish' ? 'collection' : name;
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.s === navName));
   window.scrollTo(0, 0);
+  if (name !== 'add') camStop();
   renderCurrent();
-  if (name === 'add' && addKind === 'cards') setTimeout(() => (cardMode === 'bulk' ? $('bz-in') : add.set ? $('add-num') : $('add-q')).focus(), 60);
+  if (name === 'add' && addKind === 'cards' && cardMode !== 'photo') setTimeout(() => (cardMode === 'bulk' ? $('bz-in') : add.set ? $('add-num') : $('add-q')).focus(), 60);
 }
 function renderCurrent() {
   renderTotals();
@@ -964,6 +965,7 @@ function renderAdd() {
   if (addKind === 'sealed') return;
   renderAddOpts();
   if (cardMode === 'bulk') { renderBulk(); return; }
+  if (cardMode === 'photo') { renderPhoto(); return; }
   $('add-step-set').hidden = !!add.set;
   $('add-step-num').hidden = !add.set;
   if (add.set) renderAddSet(); else if (!$('add-q').value.trim()) runAddSearch();
@@ -1256,78 +1258,97 @@ async function findInSet(setId, num) {
   const d = await setCards(catLang('x'), setId);
   return d && d.cards.find((x) => normNum(x.n) === normNum(num));
 }
+/* Da un testo («MEW 25», «25/165», «SWSH151», nome) alla carta del catalogo.
+   → { one: {c, setId} } · { many: [{c, s}] } · { none: messaggio }. «name» (dalla foto) aiuta a scegliere tra più espansioni. */
+const normName = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+function byName(found, name) {
+  const n = normName(name);
+  if (!n || found.length < 2) return found;
+  const f = found.filter(({ c }) => { const m = normName(c.name); return m && (m === n || m.startsWith(n) || n.startsWith(m)); });
+  return f.length ? f : found;
+}
+async function resolveCard(q, opts = {}) {
+  const ix = await loadIndex('x');
+  const recent = bulkRecentSets().map((s) => s.id);
+  const rank = (s) => (recent.includes(s.id) ? 1e6 - recent.indexOf(s.id) : 0) + s.order;
+  const finish = (found) => {
+    found = byName(found, opts.name);
+    if (found.length === 1) return { one: { c: found[0].c, setId: found[0].s.id } };
+    return found.length ? { many: found } : null;
+  };
+  // Promo (SWSH151, SVP 85…)
+  const promo = q.replace(/[\s-]+/g, '').match(/^(swsh|hgss|svp|mep|sm|xy|bw|dp)(\d{1,4})$/i);
+  if (promo) {
+    const pre = promo[1].toLowerCase();
+    const setId = pre === 'svp' || pre === 'mep' ? pre : pre + 'p';
+    const c = await findInSet(setId, pre === 'svp' || pre === 'mep' ? promo[2] : pre + promo[2]);
+    if (c) return { one: { c, setId } };
+  }
+  // Codice e numero (MEW 25, PAF 232, MEG 4)
+  const cm = q.match(/^([a-z]{3})\s*-?\s*(?:it|en)?\s*-?\s*([a-z]{0,2}\d{1,3}[a-z]?)(?:\s*\/\s*\d+)?$/i);
+  if (cm) {
+    const codes = await loadCodes().catch(() => null);
+    const ids = (codes && codes.get(cm[1].toUpperCase())) || [];
+    if (ids.length) {
+      const found = [];
+      for (const id of ids) { const c = await findInSet(id, cm[2]); if (c) found.push({ c, s: ix.byId.get(id) }); }
+      return finish(found) || { none: `Nessuna carta ${cm[2]} nell'espansione ${cm[1].toUpperCase()}.` };
+    }
+    if (codes && !opts.name) return { none: `Non conosco il codice ${cm[1].toUpperCase()}. Le carte prima del 2023 non hanno il codice: scrivi numero e totale (per esempio 25/165).` };
+  }
+  // Numero e totale (25/165)
+  const m = q.match(/^([a-z]*\d+[a-z]?)\s*\/\s*[a-z]*(\d+)$/i);
+  if (m) {
+    const den = parseInt(m[2], 10);
+    const cands = ix.sets.filter((s) => s.official === den || s.total === den).sort((a, b) => rank(b) - rank(a)).slice(0, 16);
+    if (!cands.length) return { none: `Nessuna espansione con ${den} carte.` };
+    if (opts.loading) opts.loading();
+    const found = [];
+    await pool(cands, 4, async (s) => { try { const c = await findInSet(s.id, m[1]); if (c) found.push({ c, s }); } catch (e) { /* salta */ } });
+    found.sort((a, b) => rank(b.s) - rank(a.s));
+    return finish(found) || { none: `Non trovo la carta ${m[1]} nelle espansioni da ${den} carte. Prova il nome del Pokémon.` };
+  }
+  // Nome del Pokémon
+  if (/^\d+$/.test(q)) return { none: 'Scrivi anche il totale (25/165) o il codice (MEW 25), oppure tocca un simbolo qui sopra.' };
+  if (q.length < 3) return { none: 'Scrivi almeno 3 lettere del nome.' };
+  if (opts.loading) opts.loading();
+  const cards = await searchCards(add.lang === 'ja' ? 'it' : add.lang, q);
+  let found = cards.map((c) => ({ c, s: ix.byId.get(c.setId) })).filter((x) => x.s);
+  // Dalla foto: nome e numero insieme bastano spesso a trovare la carta giusta.
+  if (opts.num) { const f = found.filter(({ c }) => normNum(c.n) === normNum(opts.num)); if (f.length === 1) return { one: { c: f[0].c, setId: f[0].s.id } }; if (f.length) found = f; }
+  found = found.slice(0, 30);
+  return found.length ? { many: found } : { none: 'Nessuna carta trovata.' };
+}
 async function bulkGo() {
   const q = $('bz-in').value.trim();
   if (!q || rz.busy) return;
   const seq = ++rz.seq;
   rz.busy = true;
   try {
-    const ix = await loadIndex('x');
-    const recent = bulkRecentSets().map((s) => s.id);
-    const rank = (s) => (recent.includes(s.id) ? 1e6 - recent.indexOf(s.id) : 0) + s.order;
-    // 1) Espansione fissata: basta il numero
+    // Espansione fissata: basta il numero
     if (rz.fixSet && /^[a-z]*\d+[a-z]?$/i.test(q)) {
       const c = await findInSet(rz.fixSet, q);
       if (!c) return bulkMsg(`<p class="empty">Nessuna carta ${esc(q)} in ${esc((setInfo(rz.fixSet) || {}).name || '')}.</p>`);
       return await bulkAdd(c, rz.fixSet);
     }
-    // 2) Promo (SWSH151, SVP 85…)
-    const promo = q.replace(/[\s-]+/g, '').match(/^(swsh|hgss|svp|mep|sm|xy|bw|dp)(\d{1,4})$/i);
-    if (promo) {
-      const pre = promo[1].toLowerCase();
-      const setId = pre === 'svp' || pre === 'mep' ? pre : pre + 'p';
-      const c = await findInSet(setId, pre === 'svp' || pre === 'mep' ? promo[2] : pre + promo[2]);
-      if (c) return await bulkAdd(c, setId);
-    }
-    // 3) Codice e numero (MEW 25, PAF 232, MEG 4)
-    const cm = q.match(/^([a-z]{3})\s*-?\s*(?:it|en)?\s*-?\s*(\d{1,3}[a-z]?)(?:\s*\/\s*\d+)?$/i);
-    if (cm) {
-      const codes = await loadCodes().catch(() => null);
-      const ids = (codes && codes.get(cm[1].toUpperCase())) || [];
-      if (ids.length) {
-        const found = [];
-        for (const id of ids) { const c = await findInSet(id, cm[2]); if (c) found.push({ c, s: ix.byId.get(id) }); }
-        if (seq !== rz.seq) return;
-        if (found.length === 1) return await bulkAdd(found[0].c, found[0].s.id);
-        if (found.length > 1) return bulkMsg(bulkCandidatesHtml(found));
-        return bulkMsg(`<p class="empty">Nessuna carta ${esc(cm[2])} nell'espansione ${esc(cm[1].toUpperCase())}.</p>`);
-      }
-      if (codes) return bulkMsg(`<p class="empty">Non conosco il codice ${esc(cm[1].toUpperCase())}. Le carte prima del 2023 non hanno il codice: scrivi numero e totale (per esempio 25/165).</p>`);
-    }
-    // 4) Numero e totale (25/165)
-    const m = q.match(/^([a-z]*\d+[a-z]?)\s*\/\s*[a-z]*(\d+)$/i);
-    if (m) {
-      const den = parseInt(m[2], 10);
-      const cands = ix.sets.filter((s) => s.official === den || s.total === den).sort((a, b) => rank(b) - rank(a)).slice(0, 16);
-      if (!cands.length) return bulkMsg(`<p class="empty">Nessuna espansione con ${den} carte.</p>`);
-      bulkMsg('<p class="loading">Cerco…</p>');
-      const found = [];
-      await pool(cands, 4, async (s) => { try { const c = await findInSet(s.id, m[1]); if (c) found.push({ c, s }); } catch (e) { /* salta */ } });
-      if (seq !== rz.seq) return;
-      found.sort((a, b) => rank(b.s) - rank(a.s));
-      if (found.length === 1) return await bulkAdd(found[0].c, found[0].s.id);
-      return bulkMsg(found.length ? bulkCandidatesHtml(found) : `<p class="empty">Non trovo la carta ${esc(m[1])} nelle espansioni da ${den} carte. Prova il nome del Pokémon.</p>`);
-    }
-    // 5) Nome del Pokémon
-    if (/^\d+$/.test(q)) return bulkMsg('<p class="empty">Scrivi anche il totale (25/165) o il codice (MEW 25), oppure tocca un simbolo qui sopra.</p>');
-    if (q.length < 3) return bulkMsg('<p class="empty">Scrivi almeno 3 lettere del nome.</p>');
-    bulkMsg('<p class="loading">Cerco…</p>');
-    const cards = await searchCards(add.lang === 'ja' ? 'it' : add.lang, q);
+    const r = await resolveCard(q, { loading: () => bulkMsg('<p class="loading">Cerco…</p>') });
     if (seq !== rz.seq) return;
-    const found = cards.slice(0, 30).map((c) => ({ c, s: ix.byId.get(c.setId) })).filter((x) => x.s);
-    bulkMsg(found.length ? bulkCandidatesHtml(found) : '<p class="empty">Nessuna carta trovata.</p>');
+    if (r.one) return await bulkAdd(r.one.c, r.one.setId);
+    bulkMsg(r.many ? bulkCandidatesHtml(r.many) : `<p class="empty">${esc(r.none)}</p>`);
   } catch (e) {
     bulkMsg('<p class="empty">Serve la connessione per cercare la carta.</p>');
   } finally {
     rz.busy = false;
   }
 }
-async function bulkAdd(c, setId) {
-  const lang = add.lang === 'ja' ? 'it' : add.lang;
+/* Aggiunge una carta al mucchio. opts: { lang, rev, quiet } (quiet = dalla foto: niente anteprima della Rinfusa). */
+async function bulkAdd(c, setId, opts = {}) {
+  const lang = opts.lang || (add.lang === 'ja' ? 'it' : add.lang);
   let d = null;
   try { d = await Promise.race([cardDetail(lang, c.id), new Promise((r) => setTimeout(() => r(null), 2500))]); } catch (e) { d = null; }
   const avail = d && d.variants;
-  const variant = rz.rev && (!avail || avail.reverse) ? 'reverse' : defaultVariant(d, add.vfix);
+  const rev = opts.rev !== undefined ? opts.rev : rz.rev;
+  const variant = rev && (!avail || avail.reverse) ? 'reverse' : defaultVariant(d, add.vfix);
   const card = { ...c, setId, rarity: d && d.rarity, category: d && d.category, dex: d && d.dex };
   const r = addCard(card, { lang, variant, cond: add.cond, place: add.dest ? '' : add.place, list: add.dest });
   rz.session.push({ id: r.item.id, setId, n: c.n });
@@ -1335,28 +1356,36 @@ async function bulkAdd(c, setId) {
   const recentSets = pref('recentSets', []).filter((x) => !(x.id === setId && x.g === 'x'));
   recentSets.unshift({ id: setId, g: 'x' });
   setPref('recentSets', recentSets.slice(0, 8));
-  rz.rev = false;
+  if (opts.rev === undefined) rz.rev = false;
+  renderTotals();
+  if (opts.quiet) return { c, setId, variant, item: r.item, merged: r.merged };
   rz.last = { id: r.item.id, merged: r.merged };
-  const s = setInfo(setId) || {};
-  $('bz-last').innerHTML = `<div class="flash">${imgTag(c.img, 'cimg', 'low', c.name)}<div class="t"><b>${esc(c.name)}</b><span>${esc(s.name || setId)} · ${esc(c.n)}${s.official ? '/' + s.official : ''}</span><span>${esc(VARIANTS[variant])}${r.merged ? ' · già presente: ora ×' + (r.item.qty || 1) : ''}</span></div><button class="btn ghost small" id="bz-undo">Annulla</button></div>`;
+  $('bz-last').innerHTML = flashHtml(c, setId, variant, r, 'bz-undo');
   $('bz-in').value = '';
   bulkMsg('');
   renderBulk();
-  renderTotals();
   $('bz-in').focus();
+}
+function flashHtml(c, setId, variant, r, undoId) {
+  const s = setInfo(setId) || {};
+  return `<div class="flash">${imgTag(c.img, 'cimg', 'low', c.name)}<div class="t"><b>${esc(c.name)}</b><span>${esc(s.name || setId)} · ${esc(c.n)}${s.official ? '/' + s.official : ''}</span><span>${esc(VARIANTS[variant])}${r.merged ? ' · già presente: ora ×' + (r.item.qty || 1) : ''}</span></div><button class="btn ghost small" ${undoId.startsWith('ph:') ? `data-phundo="${esc(undoId.slice(3))}"` : `id="${undoId}"`}>Annulla</button></div>`;
+}
+/* Toglie una copia aggiunta dal mucchio (l'ultima con quell'id). */
+function undoBulkItem(id) {
+  const it = state.items.find((i) => i.id === id);
+  if (it) { if ((it.qty || 1) > 1) { it.qty--; it.updatedAt = Date.now(); } else state.items.splice(state.items.indexOf(it), 1); saveState(); }
+  const k = rz.session.map((e) => e.id).lastIndexOf(id);
+  if (k >= 0) rz.session.splice(k, 1);
+  saveBulkSession();
+  renderTotals();
 }
 function bulkUndo() {
   const l = rz.last;
   if (!l) return;
-  const it = state.items.find((i) => i.id === l.id);
-  if (it) { if ((it.qty || 1) > 1) { it.qty--; it.updatedAt = Date.now(); } else state.items.splice(state.items.indexOf(it), 1); saveState(); }
-  const k = rz.session.map((e) => e.id).lastIndexOf(l.id);
-  if (k >= 0) rz.session.splice(k, 1);
-  saveBulkSession();
+  undoBulkItem(l.id);
   rz.last = null;
   $('bz-last').innerHTML = '<p class="hint">Ultima carta tolta.</p>';
   renderBulk();
-  renderTotals();
   $('bz-in').focus();
 }
 /* Fine mucchio: le carte divise per espansione, per separarle fisicamente. */
@@ -1384,7 +1413,7 @@ function bindBulk() {
     if (!b || b.dataset.m === cardMode) return;
     cardMode = b.dataset.m; setPref('cardMode', cardMode);
     renderAdd();
-    setTimeout(() => (cardMode === 'bulk' ? $('bz-in') : add.set ? $('add-num') : $('add-q')).focus(), 60);
+    if (cardMode !== 'photo') setTimeout(() => (cardMode === 'bulk' ? $('bz-in') : add.set ? $('add-num') : $('add-q')).focus(), 60);
   });
   const box = $('add-bulk');
   box.addEventListener('keydown', (e) => { if (e.target.id === 'bz-in' && e.key === 'Enter') { e.preventDefault(); bulkGo(); } });
@@ -1404,6 +1433,213 @@ function bindBulk() {
     else if (id === 'bz-undo') bulkUndo();
     else if (id === 'bz-end') openBulkSummary();
   });
+}
+
+/* ================= FOTO (Fase 4) =================
+   Fotocamera dentro l'app: si scatta, Claude legge quello che è stampato (funzione «pokemon-scan» su DR HUB),
+   poi ogni carta passa dalla stessa ricerca della Rinfusa. Prima Haiku (economico); se qualcosa non torna, Sonnet.
+   Le carte sicure entrano subito nel mucchio; le altre restano sotto da scegliere con un tocco. */
+const cam = { stream: null, starting: false, pending: 0, blocks: [], lastAdded: [] };
+const USD_EUR = 0.92; // solo per il contatore «circa … €»
+function scanStats() {
+  const month = localDate().slice(0, 7);
+  const st = pref('scanStats', null);
+  return st && st.month === month ? st : { month, n: 0, usd: 0 };
+}
+function addScanCost(usd) {
+  const st = scanStats();
+  st.usd = Math.round((st.usd + (Number(usd) || 0)) * 1e6) / 1e6;
+  setPref('scanStats', st);
+}
+function countScan() { const st = scanStats(); st.n++; setPref('scanStats', st); }
+function renderScanStats() {
+  const box = $('scan-stats');
+  if (!box) return;
+  const st = scanStats();
+  const eur = st.usd * USD_EUR;
+  box.textContent = `Foto di questo mese su questo telefono: ${st.n} · circa ${eur < 0.01 && st.n ? 'meno di 1 centesimo' : eur.toLocaleString('it-IT', { style: 'currency', currency: 'EUR', maximumFractionDigits: eur < 1 ? 3 : 2 })}`;
+}
+function photoActive() { return screen === 'add' && addKind === 'cards' && cardMode === 'photo' && document.visibilityState === 'visible'; }
+async function camStart() {
+  if (cam.stream || cam.starting || !photoActive()) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('ph-cam').classList.add('nocam'); return; }
+  cam.starting = true;
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1920 } } });
+    if (!photoActive()) { st.getTracks().forEach((t) => t.stop()); return; }
+    cam.stream = st;
+    const v = $('ph-video');
+    v.srcObject = st;
+    await v.play().catch(() => {});
+    $('ph-cam').classList.remove('nocam');
+  } catch (e) {
+    $('ph-cam').classList.add('nocam');
+    $('ph-msg').innerHTML = `<p class="hint">${e && e.name === 'NotAllowedError' ? 'Chrome non ha il permesso della fotocamera: concedilo dal lucchetto accanto all\'indirizzo, oppure usa «Scegli una foto».' : 'Fotocamera non disponibile: usa «Scegli una foto».'}</p>`;
+  } finally { cam.starting = false; }
+}
+function camStop() {
+  if (cam.stream) { cam.stream.getTracks().forEach((t) => t.stop()); cam.stream = null; }
+  const v = $('ph-video');
+  if (v) v.srcObject = null;
+}
+/* La foto, rimpicciolita sul telefono (lato lungo 2400 px): parte più veloce e costa meno. */
+function toJpeg(src, w, h) {
+  const k = Math.min(1, 2400 / Math.max(w, h));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+  cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+function renderPhoto() {
+  const box = $('add-photo');
+  if (!box.dataset.ready) {
+    box.dataset.ready = '1';
+    box.innerHTML = `<div class="ph-cam" id="ph-cam"><video id="ph-video" playsinline muted autoplay></video><div class="ph-frame"></div>
+        <div class="ph-busy" id="ph-busy" hidden></div></div>
+      <div class="ph-bar">
+        <button class="btn ghost rev-btn" id="ph-rev" aria-label="Le carte della prossima foto sono Reverse">R</button>
+        <button class="shutter" id="ph-shot" aria-label="Scatta"></button>
+        <label class="btn ghost small ph-file">Scegli una foto<input type="file" id="ph-file" accept="image/*" hidden></label>
+      </div>
+      <div id="ph-msg"></div>
+      <div id="ph-last"></div>
+      <div id="ph-res"></div>
+      <div id="ph-sess"></div>`;
+  }
+  $('ph-rev').classList.toggle('on', rz.rev);
+  const busy = $('ph-busy');
+  busy.hidden = !cam.pending;
+  busy.textContent = cam.pending ? (cam.pending === 1 ? 'Leggo la foto…' : `Leggo ${cam.pending} foto…`) : '';
+  if (!cloudUser) $('ph-msg').innerHTML = '<p class="hint">Per leggere le foto serve l\'accesso: Altro → Collezione online.</p>';
+  else if ($('ph-msg').dataset.login) { $('ph-msg').innerHTML = ''; }
+  $('ph-msg').dataset.login = cloudUser ? '' : '1';
+  $('ph-last').innerHTML = cam.lastAdded.length ? `<p class="hint">Dall'ultima foto: ${cam.lastAdded.length} ${cam.lastAdded.length === 1 ? 'carta aggiunta' : 'carte aggiunte'}</p>${cam.lastAdded.map((a) => flashHtml(a.c, a.setId, a.variant, a, 'ph:' + a.item.id)).join('')}` : '';
+  $('ph-res').innerHTML = cam.blocks.map((b, k) => `<div class="ph-block" data-blk="${k}"><p class="hint"><b>Da scegliere</b> · letto «${esc(b.read)}»${b.unsure ? ' (poco leggibile)' : ''}</p>${b.many ? bulkCandidatesHtml(b.many).replace(/data-bpick=/g, `data-blk="${k}" data-bpick=`) : `<p class="empty">${esc(b.none)}</p>`}
+    <div class="row"><button class="btn ghost small" data-blkfix="${k}">Scrivila io</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`).join('');
+  const tot = rz.session.length;
+  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="ph-end">Fine mucchio</button></div></div>` : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso. Puoi scattare la foto dopo anche mentre legge.</p>';
+  if (photoActive()) camStart();
+}
+async function scanCall(b64, modello) {
+  if (!sb || !cloudUser) throw new Error('login');
+  const { data, error } = await sb.functions.invoke('pokemon-scan', { body: { immagine: b64, modello } });
+  if (data && data.costo) addScanCost(data.costo);
+  if (error || !data || !data.ok) throw new Error((data && data.error) || (error && error.message) || 'errore');
+  return data.carte || [];
+}
+/* Le richieste da provare per una carta letta, dalla più sicura alla meno sicura. */
+function readQueries(x) {
+  const q = [];
+  if (x.promo) q.push(x.promo);
+  if (x.codice && x.numero) q.push(`${x.codice} ${x.numero}`);
+  if (x.numero && x.totale) q.push(`${x.numero}/${x.totale}`);
+  if (x.nome) q.push(x.nome);
+  return q;
+}
+const readLabel = (x) => [x.nome, x.promo || [x.codice, x.numero && x.totale ? `${x.numero}/${x.totale}` : x.numero].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '?';
+async function resolveRead(x) {
+  if (x.lingua === 'ja') return { none: 'Carta giapponese: per ora si aggiunge da «Per espansione».' };
+  let best = null;
+  for (const q of readQueries(x)) {
+    let r;
+    try { r = await resolveCard(q, { name: x.nome, num: x.numero }); } catch (e) { r = null; }
+    if (!r) continue;
+    if (r.one) return r;
+    if (r.many && (!best || !best.many)) best = r;
+    else if (!best) best = r;
+  }
+  return best || { none: 'Non trovata nel catalogo.' };
+}
+async function shoot(b64) {
+  cam.pending++; countScan(); renderPhoto();
+  const rev = rz.rev; rz.rev = false;
+  try {
+    let read = await scanCall(b64, 'veloce');
+    let res = await Promise.all(read.map((x) => resolveRead(x)));
+    // Se Haiku non è sicuro o qualcosa non si trova, riprova con Sonnet (più preciso).
+    if (!read.length || read.some((x, k) => !x.sicura || !res[k].one)) {
+      try {
+        const read2 = await scanCall(b64, 'preciso');
+        const res2 = await Promise.all(read2.map((x) => resolveRead(x)));
+        const good = (L) => L.filter((r) => r.one).length;
+        if (read2.length && (good(res2) > good(res) || (good(res2) === good(res) && read2.length >= read.length))) { read = read2; res = res2; }
+      } catch (e) { /* resta la lettura di Haiku */ }
+    }
+    if (!read.length) { toast('Nella foto non vedo carte leggibili: avvicinati al bordo in basso.'); return; }
+    const added = [];
+    for (let k = 0; k < read.length; k++) {
+      const r = res[k], x = read[k];
+      if (r.one && x.sicura !== false) added.push(await bulkAdd(r.one.c, r.one.setId, { quiet: true, rev, lang: x.lingua === 'en' ? 'en' : 'it' }));
+      else cam.blocks.push({ read: readLabel(x), unsure: !x.sicura, lang: x.lingua === 'en' ? 'en' : 'it', rev, many: r.one ? [{ c: r.one.c, s: setInfo(r.one.setId) }] : r.many, none: r.none, q: readQueries(x)[0] || '' });
+    }
+    if (added.length) cam.lastAdded = added;
+    if (added.length && navigator.vibrate) navigator.vibrate(30);
+  } catch (e) {
+    toast(e.message === 'login' ? 'Per leggere le foto serve l\'accesso (Altro → Collezione online).' : 'Non sono riuscito a leggere la foto: controlla la connessione e riprova.');
+  } finally {
+    cam.pending--;
+    if (screen === 'add') renderPhoto();
+    renderScanStats();
+  }
+}
+function shootNow() {
+  const v = $('ph-video');
+  if (!cam.stream || !v.videoWidth) { $('ph-file').click(); return; }
+  const b64 = toJpeg(v, v.videoWidth, v.videoHeight);
+  const cv = $('ph-cam'); cv.classList.remove('flashed'); void cv.offsetWidth; cv.classList.add('flashed');
+  shoot(b64);
+}
+async function shootFile(f) {
+  if (!f) return;
+  try {
+    const bmp = await createImageBitmap(f);
+    const b64 = toJpeg(bmp, bmp.width, bmp.height);
+    bmp.close && bmp.close();
+    shoot(b64);
+  } catch (e) { toast('Non riesco ad aprire questa foto.'); }
+}
+function bindPhoto() {
+  const box = $('add-photo');
+  box.addEventListener('change', (e) => { if (e.target.id === 'ph-file') { shootFile(e.target.files[0]); e.target.value = ''; } });
+  box.addEventListener('click', async (e) => {
+    const p = e.target.closest('[data-bpick]'), u = e.target.closest('[data-phundo]');
+    const fix = e.target.closest('[data-blkfix]'), drop = e.target.closest('[data-blkdrop]');
+    if (p) {
+      const k = Number(p.dataset.blk), b = cam.blocks[k];
+      if (!b) return;
+      try {
+        const c = (await findInSet(p.dataset.bpick, p.dataset.bnum)) || { id: p.dataset.bid, n: p.dataset.bnum, name: p.querySelector('b').textContent, img: '' };
+        const a = await bulkAdd(c, p.dataset.bpick, { quiet: true, rev: b.rev, lang: b.lang });
+        cam.blocks.splice(cam.blocks.indexOf(b), 1);
+        cam.lastAdded = [a];
+        renderPhoto();
+      } catch (err) { toast('Serve la connessione.'); }
+      return;
+    }
+    if (u) {
+      const id = u.dataset.phundo;
+      undoBulkItem(id);
+      cam.lastAdded = cam.lastAdded.filter((a) => a.item.id !== id);
+      toast('Carta tolta.');
+      renderPhoto();
+      return;
+    }
+    if (fix) {
+      const b = cam.blocks[Number(fix.dataset.blkfix)];
+      cam.blocks.splice(Number(fix.dataset.blkfix), 1);
+      cardMode = 'bulk'; setPref('cardMode', cardMode);
+      renderAdd();
+      $('bz-in').value = b ? b.q : '';
+      setTimeout(() => $('bz-in').focus(), 60);
+      return;
+    }
+    if (drop) { cam.blocks.splice(Number(drop.dataset.blkdrop), 1); renderPhoto(); return; }
+    const id = e.target.closest('button') && e.target.closest('button').id;
+    if (id === 'ph-shot') shootNow();
+    else if (id === 'ph-rev') { rz.rev = !rz.rev; renderPhoto(); }
+    else if (id === 'ph-end') openBulkSummary();
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (photoActive()) camStart(); } else camStop(); });
 }
 
 /* ================= SIGILLATI =================
@@ -1524,11 +1760,13 @@ const sd = { type: '', setId: '', lang: pref('sealedLang', 'it'), name: '', name
 function renderAddKind() {
   document.querySelectorAll('#add-kind button').forEach((b) => b.classList.toggle('on', b.dataset.k === addKind));
   const sealed = addKind === 'sealed';
-  const bulk = !sealed && cardMode === 'bulk';
+  const bulk = !sealed && cardMode === 'bulk', photo = !sealed && cardMode === 'photo';
   $('add-opts').classList.toggle('kind-off', sealed);
   $('card-mode').classList.toggle('kind-off', sealed);
-  for (const id of ['add-step-set', 'add-step-num', 'add-session']) $(id).classList.toggle('kind-off', sealed || bulk);
+  for (const id of ['add-step-set', 'add-step-num', 'add-session']) $(id).classList.toggle('kind-off', sealed || bulk || photo);
   $('add-bulk').hidden = !bulk;
+  $('add-photo').hidden = !photo;
+  if (!photo) camStop();
   document.querySelectorAll('#card-mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === cardMode));
   $('add-sealed').hidden = !sealed;
   if (sealed) renderSealedForm();
@@ -1865,6 +2103,7 @@ function saveBinders() { state.binders.at = Date.now(); saveState(); renderBinde
 
 /* ================= ALTRO: POSIZIONI, PREZZI, BACKUP ================= */
 function renderMore() {
+  renderScanStats();
   const counts = new Map();
   for (const it of state.items) if (it.place) counts.set(it.place, (counts.get(it.place) || 0) + (it.qty || 1));
   $('places-list').innerHTML = state.places.length
@@ -1976,6 +2215,7 @@ function bind() {
   $('col-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b && b.dataset.k !== colKind) { colKind = b.dataset.k; setPref('colKind', colKind); colLimit = 120; renderCurrent(); } });
   bindSealedAdd();
   bindBulk();
+  bindPhoto();
   $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
   document.querySelectorAll('.col-tabs').forEach((el) => el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');

@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PokeME">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.webmanifest?v=9">
-<link rel="icon" href="icons/icon.svg?v=9" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon-180.png?v=9">
+<link rel="manifest" href="manifest.webmanifest?v=10">
+<link rel="icon" href="icons/icon.svg?v=10" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=10">
 <link rel="preconnect" href="https://api.tcgdex.net">
 <link rel="preconnect" href="https://assets.tcgdex.net">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <div class="save-warning" id="save-warning" role="alert" hidden>Le ultime modifiche non sono salvate sul telefono. Scarica un backup da Altro.</div>
@@ -22,7 +22,7 @@
 
 <header class="top">
   <div class="top-row">
-    <img class="top-logo" src="icons/icon.svg?v=9" alt="" width="30" height="30">
+    <img class="top-logo" src="icons/icon.svg?v=10" alt="" width="30" height="30">
     <div class="top-title">
       <h1>PokeME</h1>
       <p id="top-sub">Collezione di casa</p>
@@ -57,7 +57,7 @@
   <section class="screen" id="screen-add" hidden>
     <div class="seg small-seg" id="add-kind"><button data-k="cards" class="on">Carte</button><button data-k="sealed">Sigillati</button></div>
     <div id="add-sealed" hidden></div>
-    <div class="seg small-seg" id="card-mode"><button data-m="set" class="on">Per espansione</button><button data-m="bulk">Rinfusa</button></div>
+    <div class="seg small-seg" id="card-mode"><button data-m="set" class="on">Per espansione</button><button data-m="bulk">Rinfusa</button><button data-m="photo">Foto</button></div>
     <div class="add-opts" id="add-opts"></div>
     <div id="add-step-set">
       <div class="searchbar">
@@ -76,6 +76,7 @@
     </div>
     <div id="add-session"></div>
     <div id="add-bulk" hidden></div>
+    <div id="add-photo" hidden></div>
   </section>
 
   <!-- ============ POKÉDEX ============ -->
@@ -118,6 +119,11 @@
       <button class="btn ghost wide" id="binder-add">Aggiungi un raccoglitore</button>
     </div>
     <div class="panel">
+      <h2>Riconoscimento con la foto</h2>
+      <p class="hint">Claude legge le carte fotografate in Aggiungi → Carte → Foto. Costo a consumo dai crediti di Claude.</p>
+      <p id="scan-stats"></p>
+    </div>
+    <div class="panel">
       <h2>Prezzi</h2>
       <p class="hint" id="prices-info"></p>
       <button class="btn ghost wide" id="prices-now">Aggiorna i prezzi adesso</button>
@@ -144,9 +150,9 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/supabase.min.js?v=9"></script>
-<script src="pokedex.js?v=9"></script>
-<script src="app.js?v=9"></script>
-<script src="cloud.js?v=9"></script>
+<script src="vendor/supabase.min.js?v=10"></script>
+<script src="pokedex.js?v=10"></script>
+<script src="app.js?v=10"></script>
+<script src="cloud.js?v=10"></script>
 </body>
 </html>
