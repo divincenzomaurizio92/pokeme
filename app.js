@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1531,11 +1531,11 @@ function renderPhoto() {
   if (!cloudUser) $('ph-msg').innerHTML = '<p class="hint">Per leggere le foto serve l\'accesso: Altro → Collezione online.</p>';
   else if ($('ph-msg').dataset.login) { $('ph-msg').innerHTML = ''; }
   $('ph-msg').dataset.login = cloudUser ? '' : '1';
-  $('ph-last').innerHTML = cam.lastAdded.length ? `<p class="hint">Dall'ultima foto: ${cam.lastAdded.length} ${cam.lastAdded.length === 1 ? 'carta aggiunta' : 'carte aggiunte'}</p>${cam.lastAdded.map((a) => flashHtml(a.c, a.setId, a.variant, a, 'ph:' + a.item.id)).join('')}` : '';
+  $('ph-last').innerHTML = cam.lastAdded.length ? `<div class="ph-found">${cam.lastAdded.map((a) => flashHtml(a.c, a.setId, a.variant, a, 'ph:' + a.item.id)).join('')}</div>` : '';
   $('ph-res').innerHTML = cam.blocks.map((b, k) => `<div class="ph-block" data-blk="${k}"><p class="hint"><b>Da scegliere</b> · letto «${esc(b.read)}»${b.unsure ? ' (poco leggibile)' : ''}</p>${b.many ? bulkCandidatesHtml(b.many).replace(/data-bpick=/g, `data-blk="${k}" data-bpick=`) : `<p class="empty">${esc(b.none)}</p>`}
     <div class="row"><button class="btn ghost small" data-blkfix="${k}">Inserisci a mano</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`).join('');
   const tot = rz.session.length;
-  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="ph-end">Fine mucchio</button></div></div>` : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Puoi scattare la foto dopo anche mentre legge.</p>';
+  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="ph-end">Fine mucchio</button></div></div>` : cam.pending ? '' : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Puoi scattare la foto dopo anche mentre legge.</p>';
   if (photoActive()) camStart();
 }
 async function scanCall(b64, modello) {
@@ -1555,6 +1555,21 @@ function readQueries(x) {
   return q;
 }
 const readLabel = (x) => [x.nome, x.promo || [x.codice, x.numero && x.totale ? `${x.numero}/${x.totale}` : x.numero].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '?';
+/* Il catalogo conferma la lettura? Stesso nome (se letto) e stesso totale dell'espansione (se letto).
+   Serve a non far entrare una carta sbagliata quando Claude legge male il codice (es. «SCR» inventato). */
+function readMatches(x, c, setId) {
+  if (x.nome) {
+    const a = normName(x.nome), b = normName(c.name);
+    if (!a || !b || !(a === b || a.startsWith(b) || b.startsWith(a))) return false;
+  }
+  if (x.totale && !x.promo) {
+    const s = setInfo(setId) || {}, t = parseInt(String(x.totale).replace(/\D/g, ''), 10);
+    if (t && s.official !== t && s.total !== t) return false;
+  }
+  return true;
+}
+const hasNumber = (x) => !!(x.promo || x.numero);
+/* → { one, ok } (ok = confermata dal catalogo) · { many } · { none } */
 async function resolveRead(x) {
   if (x.lingua === 'ja') return { none: 'Carta giapponese: per ora si aggiunge da «Per espansione».' };
   let best = null;
@@ -1562,7 +1577,11 @@ async function resolveRead(x) {
     let r;
     try { r = await resolveCard(q, { name: x.nome, num: x.numero }); } catch (e) { r = null; }
     if (!r) continue;
-    if (r.one) return r;
+    if (r.one) {
+      if (readMatches(x, r.one.c, r.one.setId)) return { ...r, ok: true };
+      if (!best || !best.many) best = { many: [{ c: r.one.c, s: setInfo(r.one.setId) || { id: r.one.setId, name: r.one.setId } }] };
+      continue;
+    }
     if (r.many && (!best || !best.many)) best = r;
     else if (!best) best = r;
   }
@@ -1574,29 +1593,37 @@ async function shoot(b64) {
   try {
     let read = await scanCall(b64, 'veloce');
     let res = await Promise.all(read.map((x) => resolveRead(x)));
-    // Se Haiku non è sicuro o qualcosa non si trova, riprova con Sonnet (più preciso).
-    if (!read.length || read.some((x, k) => !x.sicura || !res[k].one)) {
+    // Sonnet (20 volte più caro) solo se Haiku ha letto un numero che il catalogo non conferma.
+    // Le carte confermate entrano anche se Haiku si diceva incerto; senza numero si sceglie per nome, senza Sonnet.
+    const doubt = (L, R) => L.some((x, k) => hasNumber(x) && !R[k].ok);
+    if (!read.length || doubt(read, res)) {
       try {
         const read2 = await scanCall(b64, 'preciso');
         const res2 = await Promise.all(read2.map((x) => resolveRead(x)));
-        const good = (L) => L.filter((r) => r.one).length;
-        if (read2.length && (good(res2) > good(res) || (good(res2) === good(res) && read2.length >= read.length))) { read = read2; res = res2; }
+        const good = (R) => R.filter((r) => r.ok).length;
+        if (read2.length && (good(res2) > good(res) || (good(res2) === good(res) && read2.length > read.length))) { read = read2; res = res2; }
       } catch (e) { /* resta la lettura di Haiku */ }
     }
     if (!read.length) { toast('Nella foto non vedo carte leggibili: avvicinati al bordo in basso.'); return; }
     const added = [];
     for (let k = 0; k < read.length; k++) {
       const r = res[k], x = read[k];
-      if (r.one && x.sicura !== false) added.push(await bulkAdd(r.one.c, r.one.setId, { quiet: true, rev, lang: x.lingua === 'en' ? 'en' : 'it' }));
-      else cam.blocks.push({ read: readLabel(x), unsure: !x.sicura, lang: x.lingua === 'en' ? 'en' : 'it', rev, many: r.one ? [{ c: r.one.c, s: setInfo(r.one.setId) }] : r.many, none: r.none, q: readQueries(x)[0] || '' });
+      if (r.one && r.ok) added.push(await bulkAdd(r.one.c, r.one.setId, { quiet: true, rev, lang: x.lingua === 'en' ? 'en' : 'it' }));
+      else cam.blocks.push({ read: readLabel(x), unsure: !x.sicura, lang: x.lingua === 'en' ? 'en' : 'it', rev, many: r.many, none: r.none, q: readQueries(x)[0] || '' });
     }
     if (added.length) cam.lastAdded = added;
     if (added.length && navigator.vibrate) navigator.vibrate(30);
+    cam.reveal = added.length > 0 || cam.blocks.length > 0;
   } catch (e) {
     toast(e.message === 'login' ? 'Per leggere le foto serve l\'accesso (Altro → Collezione online).' : 'Non sono riuscito a leggere la foto: controlla la connessione e riprova.');
   } finally {
     cam.pending--;
     if (screen === 'add') renderPhoto();
+    if (cam.reveal && screen === 'add') {
+      cam.reveal = false;
+      const el = $('ph-last').firstElementChild || $('ph-res').firstElementChild;
+      if (el) { const r = el.getBoundingClientRect(), nav = $('nav').getBoundingClientRect().top; if (r.bottom > nav - 8) window.scrollBy({ top: Math.min(r.bottom - nav + 16, r.top - 70), behavior: 'smooth' }); }
+    }
     renderScanStats();
   }
 }

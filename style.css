@@ -320,3 +320,11 @@ input[type=date] { width: 100%; padding: 10px 12px; border: 1.5px solid var(--li
 .lrow.open { border-color: var(--ink); }
 .bz-open { margin: -2px 0 10px; }
 .bz-cards { grid-template-columns: repeat(3, 1fr); }
+/* v12: inquadratura più bassa, così la carta trovata compare sotto lo scatto senza scorrere */
+.ph-cam { height: clamp(190px, 34vh, 330px); }
+.ph-bar { margin-bottom: 8px; }
+.shutter { width: 76px; height: 76px; }
+.ph-found .flash { padding: 6px 8px; margin: 0 0 6px; gap: 8px; }
+.ph-found .flash .cimg { width: 40px; }
+.ph-found .flash .t { font-size: 0.8rem; }
+.ph-found .flash .t b { font-size: 0.92rem; }
