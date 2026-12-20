@@ -541,3 +541,50 @@ img.img:not(.ld), img.cimg:not(.ld) { background: linear-gradient(100deg, #E6E4D
 /* Pokédex: la riga dei catturati prende tutta la larghezza, così la barra si vede crescere */
 #dex-totals .tot.main { grid-column: 1 / -1; }
 #dex-totals .tot.main .bar { height: 8px; }
+
+/* ===== v25 ===== */
+/* Andamento del valore */
+#totals .tot.main u { text-decoration: none; color: var(--red); font-weight: 700; }
+.vh-hero { display: flex; flex-direction: column; margin: 4px 0 10px; }
+.vh-hero b { font-family: var(--font-title); font-size: 2rem; font-weight: 600; }
+.vh-hero .up { color: var(--good); font-weight: 600; } .vh-hero .down { color: var(--red-dark); font-weight: 600; }
+.vh-ranges { margin-bottom: 8px; }
+.vh-chart { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px 4px 0; margin-bottom: 12px; }
+.vh-chart svg { width: 100%; height: auto; display: block; touch-action: none; }
+.vh-chart .g { stroke: #ECEAE5; stroke-width: 1; }
+.vh-chart .ax { font-size: 10px; fill: var(--muted); }
+.vh-chart .ln { fill: none; stroke: var(--red); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.vh-chart .area { fill: var(--red); opacity: .08; }
+.vh-chart .end { fill: var(--red); stroke: #fff; stroke-width: 2; }
+.vh-chart .cross line { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 3 3; }
+.vh-chart .cross circle { fill: var(--red); stroke: #fff; stroke-width: 2; }
+.vh-chart .hit { fill: transparent; }
+.vh-tip { position: absolute; top: 6px; transform: translateX(-50%); background: var(--ink); color: #fff; border-radius: 8px; padding: 5px 9px; font-size: 0.78rem; pointer-events: none; display: flex; flex-direction: column; align-items: center; white-space: nowrap; }
+.vh-tip span { color: #D9D6CF; font-size: 0.72rem; }
+.vh-move .cimg { width: 36px; flex: none; border-radius: 4px; }
+.vh-table { margin: 6px 0 10px; }
+.vh-table summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.vh-table table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.vh-table th, .vh-table td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.vh-table th:first-child, .vh-table td:first-child { text-align: left; }
+.vh-move .r, [data-open] .r { text-align: right; flex: none; }
+.vh-move .r small, [data-open] .r small { display: block; font-size: 0.72rem; font-weight: 600; }
+.vh-move .r small.ok, [data-open] .r small.ok { color: var(--good); } .vh-move .r small.ko, [data-open] .r small.ko { color: var(--red-dark); }
+/* Sigillati: pagato contro oggi */
+.pv { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0 0 12px; }
+.pv-row { display: flex; justify-content: space-between; gap: 10px; font-size: 0.9rem; padding: 2px 0; }
+.pv-row span { color: var(--muted); }
+.pv p { margin: 6px 0 0; font-size: 0.85rem; font-weight: 600; }
+.pv.cheaper { border-color: var(--good); } .pv.cheaper p { color: var(--good); }
+.pv.dearer { border-color: #D4A72C; } .pv.dearer p { color: #9A7412; }
+.pvmark { font-style: normal; font-size: 0.7rem; font-weight: 700; padding: 0 4px; border-radius: 4px; }
+.pvmark.up { color: #9A7412; background: #FBF3DC; } .pvmark.down { color: var(--good); background: #E3F2E8; }
+small.muted { color: var(--muted); font-weight: 400; }
+/* Apertura bustine */
+.open-new { margin: 0 0 10px; }
+.openbar { display: flex; align-items: center; gap: 10px; background: var(--ink); color: #fff; border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; }
+.openbar .t { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.openbar .t b { font-family: var(--font-title); font-weight: 600; }
+.openbar .t span { font-size: 0.8rem; color: #D9D6CF; }
+.openbar i { font-style: normal; font-weight: 700; } .openbar i.up { color: #7FD69B; } .openbar i.down { color: #FF8A8A; }
+.openbar .btn.ghost { color: #fff; border-color: rgba(255,255,255,.4); background: transparent; }

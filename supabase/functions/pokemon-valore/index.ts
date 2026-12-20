@@ -1,0 +1,219 @@
+// PokeME · funzione «pokemon-valore» (20/12/2026).
+// La chiama pg_cron ogni ora con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»), e decide da sola cosa fare:
+//  · di notte, dalle 5 (ora di Roma), una volta al giorno: valore della collezione in pokemon_value_history
+//    (carte con i prezzi Cardmarket da TCGdex, come nell'app; sigillati dai negozi collegati, poi valore scritto a mano, poi prezzo pagato)
+//    e 📈 avviso per le carte salite molto in una settimana (in pokemon_alerts: le manda pokemon-negozi, di notte restano per le 8);
+//  · la domenica dalle 20: il riepilogo della settimana su Telegram (carte, Pokémon nuovi, valore, carte salite, offerte dei negozi).
+// Body facoltativo: {"forza": "notte"} o {"forza": "domenica"} per provarle subito; {"prova": true} con "forza" → risponde senza salvare né mandare.
+const SB = Deno.env.get("SUPABASE_URL")!, SK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const H = { apikey: SK, Authorization: `Bearer ${SK}`, "Content-Type": "application/json" };
+async function db(path: string, init: RequestInit = {}) {
+  const r = await fetch(`${SB}/rest/v1/${path}`, { ...init, headers: { ...H, ...(init.headers || {}) } });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`${path.split("?")[0]} ${r.status}: ${t.slice(0, 200)}`);
+  return t ? JSON.parse(t) : null;
+}
+const out = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
+const money = (n: number | null | undefined) => (n === null || n === undefined ? "?" : n.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €");
+const signed = (n: number) => (n >= 0 ? "+" : "−") + money(Math.abs(n));
+const DEX_TOTAL = 1025;
+// Una carta «sale molto» se in una settimana guadagna almeno il 30% e almeno 2 €.
+const RISE_PCT = 0.3, RISE_EUR = 2;
+
+function rome(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23", weekday: "short" }).formatToParts(d).map((x) => [x.type, x.value]));
+  return { hour: Number(p.hour), day: `${p.year}-${p.month}-${p.day}`, sunday: p.weekday === "Sun" };
+}
+const dayMinus = (day: string, n: number) => { const d = new Date(day + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+const dayIt = (day: string) => { const [, m, d] = day.split("-"); return `${Number(d)}/${Number(m)}`; };
+
+async function chatId(): Promise<number | null> {
+  const r = await db("budget_telegram_users?select=telegram_id&person=eq.Maurizio&enabled=eq.true&limit=1");
+  return r?.[0]?.telegram_id ? Number(r[0].telegram_id) : null;
+}
+async function telegram(text: string): Promise<boolean> {
+  const tok = Deno.env.get("TELEGRAM_BOT_TOKEN"), chat = await chatId();
+  if (!tok || !chat) { console.log(JSON.stringify({ telegram: "manca il bot o il numero" })); return false; }
+  const r = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chat, text: text.slice(0, 4000), disable_web_page_preview: true }) });
+  if (!r.ok) { console.log(JSON.stringify({ telegram: r.status, testo: (await r.text()).slice(0, 200) })); return false; }
+  return true;
+}
+async function addAlert(kind: string, key: string, text: string, sent = false) {
+  await db("pokemon_alerts?on_conflict=dedupe_key", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify([{ kind, dedupe_key: key, text, sent_at: sent ? new Date().toISOString() : null }]) });
+}
+async function allItems(col: string) {
+  const list: any[] = [];
+  for (let off = 0; ; off += 1000) {
+    const part = await db(`pokemon_items?select=id,data&collection_id=eq.${col}&deleted=eq.false&order=id&limit=1000&offset=${off}`);
+    list.push(...(part || []));
+    if (!part || part.length < 1000) break;
+  }
+  return list.map((r) => ({ id: r.id, ...r.data }));
+}
+const isSealed = (i: any) => i.kind === "sealed";
+const ownedCards = (items: any[]) => items.filter((i) => !i.list && !isSealed(i));
+const ownedSealed = (items: any[]) => items.filter((i) => !i.list && isSealed(i));
+const priceKey = (i: any) => `${i.card}|${i.variant === "reverse" ? "r" : "n"}`;
+
+// Prezzi Cardmarket da TCGdex, come nell'app: «reverse» usa il prezzo reverse holo, le altre quello della carta.
+async function cardPrices(cards: any[]) {
+  const ids = [...new Set(cards.map((i) => (i.lang === "ja" ? "ja|" : "en|") + i.card))];
+  const raw = new Map<string, any>();
+  let k = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (k < ids.length) {
+      const key = ids[k++];
+      const [l, id] = [key.slice(0, 2), key.slice(3)];
+      try {
+        const r = await fetch(`https://api.tcgdex.net/v2/${l}/cards/${encodeURIComponent(id)}`);
+        if (r.ok) { const d = await r.json(); raw.set(id, d?.pricing?.cardmarket || null); }
+      } catch { /* si riprova domani */ }
+    }
+  }));
+  const prices: Record<string, number> = {};
+  for (const i of cards) {
+    const cm = raw.get(i.card);
+    if (!cm) continue;
+    const v = i.variant === "reverse" ? (cm["trend-holo"] || cm["avg-holo"]) : (cm.trend || cm.avg);
+    if (v) prices[priceKey(i)] = Math.round(v * 100) / 100;
+  }
+  return prices;
+}
+async function sealedUnits(sealed: any[]) {
+  const links = sealed.flatMap((i) => (i.links || []).map((l: any) => `${l.shop}:${l.pid}`));
+  const prods = new Map<string, any>();
+  const byShop = new Map<string, string[]>();
+  for (const k of new Set(links)) { const [s, ...p] = k.split(":"); if (!byShop.has(s)) byShop.set(s, []); byShop.get(s)!.push(p.join(":")); }
+  for (const [s, pids] of byShop) {
+    const rows = await db(`pokemon_shop_products?select=shop,pid,price,available&shop=eq.${encodeURIComponent(s)}&pid=in.(${pids.map((p) => `"${p.replace(/"/g, "")}"`).join(",")})`);
+    for (const r of rows || []) prods.set(`${r.shop}:${r.pid}`, r);
+  }
+  return (i: any) => {
+    const ps = (i.links || []).map((l: any) => prods.get(`${l.shop}:${l.pid}`)).filter((p: any) => p && p.price != null);
+    if (ps.length) { const av = ps.filter((p: any) => p.available); return Math.min(...(av.length ? av : ps).map((p: any) => Number(p.price))); }
+    return i.value != null ? Number(i.value) : i.paid != null ? Number(i.paid) : null;
+  };
+}
+const dexOf = (cards: any[]) => new Set(cards.map((i) => Number(i.dex) || 0).filter((n) => n > 0 && n <= DEX_TOTAL));
+
+// ---------- Di notte: il valore del giorno e le carte salite ----------
+async function night(col: string, day: string, dry: boolean) {
+  const items = await allItems(col);
+  const cards = ownedCards(items), sealed = ownedSealed(items);
+  const prices = await cardPrices(cards);
+  const unitS = await sealedUnits(sealed);
+  const valueCards = cards.reduce((s, i) => s + (prices[priceKey(i)] || 0) * (Number(i.qty) || 1), 0);
+  const valueSealed = sealed.reduce((s, i) => s + (unitS(i) || 0) * (Number(i.qty) || 1), 0);
+  const row = { collection_id: col, day, value_cards: Math.round(valueCards * 100) / 100, value_sealed: Math.round(valueSealed * 100) / 100,
+    cards: cards.reduce((s, i) => s + (Number(i.qty) || 1), 0), sealed: sealed.reduce((s, i) => s + (Number(i.qty) || 1), 0), dex: dexOf(cards).size, prices };
+  // Carte salite: confronto con il valore di una settimana fa (o il giorno più vicino prima, fino a 10 giorni).
+  const old = (await db(`pokemon_value_history?select=day,prices&collection_id=eq.${col}&day=lte.${dayMinus(day, 7)}&day=gte.${dayMinus(day, 10)}&order=day.desc&limit=1`))?.[0];
+  const rises: string[] = [];
+  if (old) {
+    const seen = new Set<string>();
+    for (const i of cards) {
+      const k = priceKey(i);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const a = Number(old.prices?.[k]), b = prices[k];
+      if (a > 0 && b && b - a >= RISE_EUR && b >= a * (1 + RISE_PCT)) {
+        const txt = `📈 ${i.name} (${i.setName || i.setId} ${i.n}) è salita del ${Math.round((b / a - 1) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
+        rises.push(txt);
+        if (!dry) await addAlert("rise", `rise:${col}:${k}:${day}`, txt);
+      }
+    }
+  }
+  if (!dry) await db("pokemon_value_history?on_conflict=collection_id,day", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([row]) });
+  return { carte: row.cards, prezzi: Object.keys(prices).length, valore_carte: row.value_cards, valore_sigillati: row.value_sealed, pokedex: row.dex, salite: rises };
+}
+
+// ---------- Domenica sera: il riepilogo della settimana ----------
+async function sunday(col: string, day: string, dry: boolean) {
+  const items = await allItems(col);
+  const since = Date.parse(dayMinus(day, 7) + "T00:00:00+01:00");
+  const cards = ownedCards(items), sealed = ownedSealed(items);
+  const newCards = cards.filter((i) => Number(i.addedAt) >= since);
+  const before = dexOf(cards.filter((i) => !(Number(i.addedAt) >= since)));
+  const newDex = new Map<number, string>();
+  for (const i of newCards.sort((a, b) => Number(a.dex) - Number(b.dex))) { const n = Number(i.dex) || 0; if (n > 0 && n <= DEX_TOTAL && !before.has(n) && !newDex.has(n)) newDex.set(n, String(i.name || "").replace(/[-\s]?(ex|EX|GX|V|VMAX|VSTAR)$/, "")); }
+  const newSealed = sealed.filter((i) => Number(i.addedAt) >= since);
+  const hist = (await db(`pokemon_value_history?select=day,value_cards,value_sealed,dex,prices&collection_id=eq.${col}&day=gte.${dayMinus(day, 10)}&order=day.desc`)) || [];
+  const now = hist[0], prev = hist.find((h: any) => h.day <= dayMinus(day, 7));
+  const r: string[] = [`📊 PokeME · la settimana dal ${dayIt(dayMinus(day, 6))} al ${dayIt(day)}`, ""];
+  r.push(`🃏 Carte inserite: ${newCards.reduce((s, i) => s + (Number(i.qty) || 1), 0)} (in tutto ${cards.reduce((s, i) => s + (Number(i.qty) || 1), 0)})`);
+  r.push(`⭐ Pokémon nuovi nel Pokédex: ${newDex.size} → ${dexOf(cards).size} su ${DEX_TOTAL.toLocaleString("it-IT")}`);
+  if (newDex.size) r.push(`   ${[...newDex.values()].slice(0, 15).join(", ")}${newDex.size > 15 ? ` e altri ${newDex.size - 15}` : ""}`);
+  if (newSealed.length) r.push(`📦 Sigillati aggiunti: ${newSealed.reduce((s, i) => s + (Number(i.qty) || 1), 0)}`);
+  if (now) {
+    const dc = prev ? ` (${signed(Number(now.value_cards) - Number(prev.value_cards))} in una settimana)` : "";
+    const ds = prev ? ` (${signed(Number(now.value_sealed) - Number(prev.value_sealed))})` : "";
+    r.push("", `💶 Valore delle carte: ${money(Number(now.value_cards))}${dc}`);
+    if (Number(now.value_sealed) > 0) r.push(`💶 Valore dei sigillati: ${money(Number(now.value_sealed))}${ds}`);
+    if (prev) {
+      const ups: [number, string][] = [];
+      const seen = new Set<string>();
+      for (const i of cards) {
+        const k = priceKey(i);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const a = Number(prev.prices?.[k]), b = Number(now.prices?.[k]);
+        if (a > 0 && b > a && b - a >= 0.5) ups.push([b / a, `• ${i.name} ${i.n}: ${money(a)} → ${money(b)} (+${Math.round((b / a - 1) * 100)}%)`]);
+      }
+      if (ups.length) r.push("", "📈 Le carte salite di più:", ...ups.sort((x, y) => y[0] - x[0]).slice(0, 3).map((x) => x[1]));
+    }
+  }
+  // Offerte: i cali di prezzo dei sigillati della settimana, ancora validi (prodotto disponibile e allo stesso prezzo).
+  const drops = (await db(`pokemon_alerts?select=dedupe_key,text,shop,pid&kind=eq.drop&created_at=gte.${encodeURIComponent(new Date(since).toISOString())}&order=id.desc&limit=500`)) || [];
+  const best = new Map<string, { pct: number; text: string; shop: string; pid: string; to: number }>();
+  for (const d of drops) {
+    // La chiave è «drop:negozio:id:prezzo_prima:prezzo_dopo».
+    const parts = String(d.dedupe_key).split(":");
+    const a = Number(parts[parts.length - 2]), b = Number(parts[parts.length - 1]);
+    if (!(a > 0 && b > 0 && b < a)) continue;
+    const k = `${d.shop}:${d.pid}`, pct = 1 - b / a, o = best.get(k);
+    if (!o || pct > o.pct) best.set(k, { pct, text: d.text, shop: d.shop, pid: d.pid, to: b });
+  }
+  const offers: string[] = [];
+  for (const o of [...best.values()].sort((x, y) => y.pct - x.pct)) {
+    if (offers.length >= 3) break;
+    const p = (await db(`pokemon_shop_products?select=price,available&shop=eq.${encodeURIComponent(o.shop)}&pid=eq.${encodeURIComponent(o.pid)}`))?.[0];
+    if (!p || !p.available || Number(p.price) !== o.to) continue;
+    const [title, url] = o.text.split("\n");
+    offers.push(`• ${title} (−${Math.round(o.pct * 100)}%)${url ? "\n  " + url : ""}`);
+  }
+  if (offers.length) r.push("", "🏷 Le offerte migliori della settimana:", ...offers);
+  const text = r.join("\n");
+  if (dry) return { testo: text };
+  const sent = await telegram(text);
+  if (sent) await addAlert("week", `week:${col}:${day}`, text, true);
+  return { inviato: sent };
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return out({ ok: false, error: "solo POST" }, 405);
+  const key = req.headers.get("x-cron-key") || "";
+  const ok = key ? await db("rpc/pokemon_cron_ok", { method: "POST", body: JSON.stringify({ k: key }) }).catch(() => false) : false;
+  if (ok !== true) return out({ ok: false, error: "non autorizzato" }, 403);
+  let b: any = {};
+  try { b = await req.json(); } catch { /* nessun body */ }
+  const { hour, day, sunday: isSunday } = rome();
+  const dry = Boolean(b?.prova);
+  const cols = (await db("pokemon_collections?select=id")) || [];
+  const report: Record<string, unknown> = {};
+  for (const { id: col } of cols) {
+    const res: Record<string, unknown> = {};
+    try {
+      const doneToday = (await db(`pokemon_value_history?select=day&collection_id=eq.${col}&day=eq.${day}`))?.length;
+      if (b?.forza === "notte" || (hour >= 5 && !doneToday && !b?.forza)) res.notte = await night(col, day, dry);
+      if (b?.forza === "domenica" || (!b?.forza && isSunday && hour >= 20)) {
+        const sentWeek = (await db(`pokemon_alerts?select=id&dedupe_key=eq.${encodeURIComponent(`week:${col}:${day}`)}`))?.length;
+        if (!sentWeek || b?.forza === "domenica") res.domenica = await sunday(col, day, dry);
+      }
+    } catch (e) { res.errore = String(e).slice(0, 300); }
+    report[col] = res;
+  }
+  console.log(JSON.stringify({ valore: report, ora: hour }));
+  return out({ ok: true, ora: hour, giorno: day, ...report });
+});

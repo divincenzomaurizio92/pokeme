@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 24;
+const APP_VERSION = 25;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -113,7 +113,7 @@ const STORAGE_KEY = 'pokeme.v1';
 let idb = null, persistOk = true, persistBusy = null, persistAgain = false;
 let stateReadyResolve;
 const stateReady = new Promise((r) => { stateReadyResolve = r; });
-let state = { items: [], places: [], binders: { list: [], at: 0 }, hidden: {} }; // hidden: «negozio:id» → { h: nascosto sì/no, at }
+let state = { items: [], places: [], binders: { list: [], at: 0 }, hidden: {}, openings: {} }; // hidden: «negozio:id» → { h: nascosto sì/no, at }; openings: aperture di bustine, id → { …, at, del }
 let prices = {}; // id carta → { t, a, th, ah, at }
 
 function idbOpen() {
@@ -174,6 +174,7 @@ async function loadStateAsync() {
       state.places = Array.isArray(data.places) ? data.places : [];
       if (data.binders && Array.isArray(data.binders.list)) state.binders = data.binders;
       if (data.hidden && typeof data.hidden === 'object') state.hidden = data.hidden;
+      if (data.openings && typeof data.openings === 'object') state.openings = data.openings;
       // Carte entrate con il nome inglese (catalogo italiano senza traduzione): nome all'italiana, una volta sola.
       let fixed = 0;
       for (const it of state.items) if (it.name && it.lang !== 'en' && it.lang !== 'ja' && !isSealed(it) && itName(it.name) !== it.name) { it.name = itName(it.name); it.updatedAt = Date.now(); fixed++; }
@@ -669,7 +670,7 @@ function renderTotals() {
       ? `carte ${money(value)} · sigillati ${money(sealedV)}`
       : priced < own.length ? `valore (${numFmt.format(priced)} su ${numFmt.format(own.length)} schede)` : 'valore Cardmarket';
     $('totals').innerHTML = own.length || sealedN ? `
-      <div class="tot main"><b>${money(total)}</b><span>${label}</span></div>
+      <button class="tot main link" id="tot-val"><b>${money(total)}</b><span>${label}<br><u>Andamento ›</u></span></button>
       <div class="tot"><b>${numFmt.format(cards)}</b><span>carte</span></div>
       <button class="tot link" id="tot-sets"><b>${numFmt.format(sets)} ›</b><span>espansioni</span></button>
       ${dexLine()}` : '';
@@ -1396,7 +1397,7 @@ function renderBulk() {
   $('bz-fix').innerHTML = fs ? `<div class="fixline">Espansione fissata: <b>${esc(fs.name)}</b> — scrivi solo il numero <button class="btn ghost small" id="bz-unfix">Togli</button></div>` : '';
   $('bz-rev').classList.toggle('on', rz.rev);
   const tot = rz.session.reduce((s, e) => s + 1, 0);
-  $('bz-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="bz-end">Fine lotto</button></div></div>` : '<p class="hint">Scrivi quello che leggi in basso sulla carta: il codice e il numero (MEW 25) sulle carte dal 2023, altrimenti numero e totale (25/165). Poi Invio.</p>';
+  $('bz-sess').innerHTML = openBarHtml() + (tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="bz-end">Fine lotto</button></div></div>` : '<p class="hint">Scrivi quello che leggi in basso sulla carta: il codice e il numero (MEW 25) sulle carte dal 2023, altrimenti numero e totale (25/165). Poi Invio.</p>');
 }
 function bulkMsg(html) { $('bz-res').innerHTML = html; }
 function bulkCandidatesHtml(found) {
@@ -1573,6 +1574,105 @@ function bulkUndo() {
   renderBulk();
   $('bz-in').focus();
 }
+/* ================= APERTURA BUSTINE =================
+   Un lotto può essere un'apertura: scrivi cosa hai aperto e quanto l'hai pagato, poi inserisci le carte uscite
+   (Rinfusa o Foto, come sempre). Il lotto mostra quanto vale quello che è uscito; con «Nuovo lotto» l'apertura
+   si salva in Altro → Aperture bustine, condivisa con la collezione. */
+const OPEN_KINDS = ['Bustina', 'Blister', 'ETB', 'Box', 'Collezione'];
+rz.open = pref('bulkOpen', null);
+const saveOpen = () => setPref('bulkOpen', rz.open);
+function cardUnit(c) { const v = unitValue(c); return v == null ? 0 : v; }
+function sessionValue() {
+  let v = 0, miss = 0;
+  for (const e of rz.session) { const it = state.items.find((i) => i.id === e.id); const u = it ? unitValue(it) : null; if (u == null) miss++; else v += u; }
+  return { v, miss };
+}
+function openBarHtml() {
+  if (!rz.open) return '<button class="btn ghost small open-new" data-op="new">+ È un\'apertura di bustine?</button>';
+  const { v, miss } = sessionValue(), paid = rz.open.paid;
+  const d = paid != null ? v - paid : null;
+  return `<div class="openbar"><div class="t"><b>Apertura: ${esc(rz.open.name)}</b><span>${paid != null ? `pagato ${money(paid)} · ` : ''}uscito ${money(v)}${miss ? ` (${miss} senza prezzo)` : ''}${d != null ? ` · <i class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '−'}${money(Math.abs(d))}</i>` : ''}</span></div><button class="btn ghost small" data-op="edit">Modifica</button></div>`;
+}
+function openOpeningForm() {
+  const o = rz.open || { name: '', paid: null, date: localDate() };
+  const L = openLayer(`${sheetHead('Apertura di bustine')}
+    <p class="hint">Scrivi cosa avete aperto e quanto l'avete pagato. Poi inserite le carte uscite come sempre: alla fine vedete quanto valgono.</p>
+    <div class="field"><label>Tipo</label><div class="chips">${OPEN_KINDS.map((k) => `<button class="chip" data-ok="${k}">${k}</button>`).join('')}</div></div>
+    <div class="field"><label for="op-name">Cosa avete aperto</label><input id="op-name" type="text" value="${esc(o.name)}" placeholder="Es. ETB Buio Pesto"></div>
+    <div class="row2">
+      <div class="field"><label for="op-paid">Prezzo (€)</label><input id="op-paid" type="text" inputmode="decimal" value="${esc(moneyInput(o.paid))}" placeholder="Es. 49,90"></div>
+      <div class="field"><label for="op-date">Data</label><input id="op-date" type="date" value="${esc(o.date || localDate())}"></div>
+    </div>
+    <div class="sheet-actions">${rz.open ? '<button class="btn danger" id="op-off">Non è un\'apertura</button>' : ''}<button class="btn primary" id="op-save">${rz.open ? 'Salva' : 'Inizia'}</button></div>`);
+  const nameIn = L.sheet.querySelector('#op-name');
+  L.sheet.addEventListener('click', async (e) => {
+    const k = e.target.closest('[data-ok]');
+    if (k) { const v = nameIn.value.trim(); const rest = OPEN_KINDS.some((x) => v.startsWith(x)) ? v.replace(/^\S+\s*/, '') : v; nameIn.value = k.dataset.ok + ' ' + rest; nameIn.focus(); return; }
+    if (e.target.id === 'op-off') { rz.open = null; saveOpen(); await closeLayer(); renderAdd(); return; }
+    if (e.target.id !== 'op-save') return;
+    const name = nameIn.value.trim();
+    if (!name) return toast('Scrivi cosa avete aperto, per esempio «ETB Buio Pesto».');
+    const paid = parseMoney(L.sheet.querySelector('#op-paid').value);
+    if (Number.isNaN(paid)) return toast('Scrivi un prezzo, per esempio 49,90.');
+    rz.open = { id: (rz.open && rz.open.id) || uid(), name, paid, date: L.sheet.querySelector('#op-date').value || localDate() };
+    saveOpen();
+    await closeLayer();
+    renderAdd();
+    toast('Apertura iniziata: inserisci le carte uscite.');
+  });
+  setTimeout(() => nameIn.focus(), 60);
+}
+/* Salva l'apertura in corso con le carte del lotto (una voce per copia). */
+function storeOpening() {
+  if (!rz.open || !rz.session.length) return null;
+  const cards = rz.session.map((e) => state.items.find((i) => i.id === e.id)).filter(Boolean)
+    .map((it) => ({ card: it.card, variant: it.variant, lang: it.lang, name: it.name, n: it.n, setId: it.setId, img: it.img || '' }));
+  const { v } = sessionValue();
+  const rec = { ...rz.open, cards, valueAtOpen: Math.round(v * 100) / 100, at: Date.now() };
+  state.openings[rec.id] = rec;
+  saveState();
+  return rec;
+}
+const openingsList = () => Object.values(state.openings || {}).filter((o) => o && !o.del).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.at - a.at);
+function openingValue(o) { return o.cards.reduce((s, c) => s + cardUnit(c), 0); }
+function renderOpenings() {
+  const box = $('open-list');
+  if (!box) return;
+  const list = openingsList();
+  box.innerHTML = list.length ? `<div class="list">${list.map((o) => {
+    const v = openingValue(o), d = o.paid != null ? v - o.paid : null;
+    return `<button class="lrow" data-open="${esc(o.id)}"><span class="t"><b>${esc(o.name)}</b><span>${dateIt(o.date)} · ${o.cards.length} ${o.cards.length === 1 ? 'carta' : 'carte'}${o.paid != null ? ' · pagato ' + money(o.paid) : ''}</span></span><span class="r">${money(v)}${d != null ? `<small class="${d >= 0 ? 'ok' : 'ko'}">${d >= 0 ? '+' : '−'}${money(Math.abs(d))}</small>` : ''}</span></button>`;
+  }).join('')}</div>` : '<p class="hint">Nessuna apertura ancora. In Aggiungi → Carte, con Rinfusa o Foto, tocca «È un\'apertura di bustine?» prima di inserire le carte uscite.</p>';
+}
+function openOpening(id) {
+  const o = state.openings[id];
+  if (!o) return;
+  const v = openingValue(o), d = o.paid != null ? v - o.paid : null;
+  const L = openLayer(`${sheetHead(o.name)}
+    <div class="pv ${d == null ? '' : d >= 0 ? 'cheaper' : 'dearer'}">
+      <div class="pv-row"><span>Pagato</span><b>${o.paid != null ? money(o.paid) : '—'}</b></div>
+      <div class="pv-row"><span>Valore delle carte uscite, oggi</span><b>${money(v)}</b></div>
+      ${o.valueAtOpen != null ? `<div class="pv-row"><span>Il giorno dell'apertura</span><b>${money(o.valueAtOpen)}</b></div>` : ''}
+      <p>${d == null ? 'Senza prezzo pagato.' : d >= 0 ? `Ci avete guadagnato ${money(d)}.` : `Ci avete rimesso ${money(-d)}.`}</p>
+    </div>
+    <p class="hint">${dateIt(o.date)} · ${o.cards.length} ${o.cards.length === 1 ? 'carta' : 'carte'}, dalla più preziosa.</p>
+    <div class="grid">${o.cards.slice().sort((a, b) => cardUnit(b) - cardUnit(a)).map((c) => `<div class="tile">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span>${esc((setInfo(c.setId) || {}).name || c.setId)} · ${esc(c.n)}</span><span>${unitValue(c) != null ? money(unitValue(c)) : '&nbsp;'}</span></div></div>`).join('')}</div>
+    <div class="sheet-actions"><button class="btn danger" id="op-del">Elimina l'apertura</button><button class="btn primary" data-close>Fatto</button></div>`, { full: true });
+  L.sheet.querySelector('#op-del').onclick = async () => {
+    if (!window.confirm(`Eliminare l'apertura «${o.name}»? Le carte restano nella collezione.`)) return;
+    state.openings[id] = { id, del: true, at: Date.now() };
+    saveState();
+    await closeLayer();
+    renderOpenings();
+  };
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-op]');
+  if (b) { openOpeningForm(); return; }
+  const r = e.target.closest('[data-open]');
+  if (r) openOpening(r.dataset.open);
+});
+
 /* Fine lotto: le carte divise per espansione, per separarle fisicamente. */
 function openBulkSummary(openSet) {
   const by = new Map();
@@ -1586,7 +1686,14 @@ function openBulkSummary(openSet) {
     const items = [...cnt.keys()].map((id) => state.items.find((i) => i.id === id)).filter(Boolean).sort((x, y) => numSort(x.n, y.n));
     return `<div class="grid bz-cards">${items.map((it) => `<div class="bz-card"><button class="tile" data-bzitem="${esc(it.id)}">${imgTag(it.img, 'img', 'low', it.name)}<div class="cap"><b>${esc(it.name)}</b><span>${esc(it.n)} · ${esc(VARIANTS[it.variant] || it.variant)}</span><span>${cnt.get(it.id) > 1 ? '×' + cnt.get(it.id) + ' in questo lotto' : ''}</span></div></button><button class="bz-del" data-bzdel="${esc(it.id)}">Togli</button></div>`).join('')}</div>`;
   };
-  const L = openLayer(`${sheetHead('Fine lotto')}
+  const sv = sessionValue();
+  const opHtml = rz.open ? `<div class="pv ${rz.open.paid == null ? '' : sv.v - rz.open.paid >= 0 ? 'cheaper' : 'dearer'}">
+      <div class="pv-row"><span>Apertura</span><b>${esc(rz.open.name)}</b></div>
+      ${rz.open.paid != null ? `<div class="pv-row"><span>Pagato</span><b>${money(rz.open.paid)}</b></div>` : ''}
+      <div class="pv-row"><span>Valore delle carte uscite</span><b>${money(sv.v)}</b></div>
+      <p>${rz.open.paid == null ? '' : sv.v - rz.open.paid >= 0 ? `Ci avete guadagnato ${money(sv.v - rz.open.paid)}.` : `Ci avete rimesso ${money(rz.open.paid - sv.v)}.`}${sv.miss ? ` ${sv.miss} ${sv.miss === 1 ? 'carta' : 'carte'} ancora senza prezzo.` : ''}</p>
+    </div>` : '';
+  const L = openLayer(`${sheetHead(rz.open ? 'Fine apertura' : 'Fine lotto')}${opHtml}
     <p class="hint">${tot} ${tot === 1 ? 'carta' : 'carte'} in ${rows.length} ${rows.length === 1 ? 'espansione' : 'espansioni'}. Tocca un'espansione per vederne le carte; con «Togli» ne levi una sbagliata.</p>
     <div class="list">${rows.map(({ id, s, list }) => `<button class="lrow" data-bzset="${esc(id)}">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${[...new Set(list.map((e) => e.n))].sort(numSort).map(esc).join(', ')}</span></span><span class="r">${list.length}</span></button><div class="bz-open" data-bzbox="${esc(id)}" hidden></div>`).join('')}</div>
     <div class="sheet-actions"><button class="btn ghost" data-close>Continua il lotto</button><button class="btn primary" id="bz-new">Nuovo lotto</button></div>`, { full: true });
@@ -1622,12 +1729,14 @@ function openBulkSummary(openSet) {
     }
     if (card) { const it = state.items.find((i) => i.id === card.dataset.bzitem); if (it) openItem(it); return; }
     if (e.target.id !== 'bz-new') return;
+    const rec = storeOpening();
+    rz.open = null; saveOpen();
     rz.session = []; rz.last = null; rz.fixSet = null; saveBulkSession();
     cam.lastAdded = []; cam.blocks = [];
     await closeLayer();
     $('bz-last').innerHTML = '';
     renderAdd();
-    toast('Pronto per un nuovo lotto.');
+    toast(rec ? 'Apertura salvata in Altro → Aperture bustine. Pronto per un nuovo lotto.' : 'Pronto per un nuovo lotto.');
   });
   if (openSet) { const r = L.sheet.querySelector(`[data-bzset="${CSS.escape(openSet)}"]`); if (r) r.click(); }
 }
@@ -1826,9 +1935,9 @@ function renderPhoto() {
     : `<div class="ph-block" data-blk="${k}"><p class="hint"><b>Da scegliere</b>${b.pos ? ' · tasca ' + b.pos : ''} · letto «${esc(b.read)}»${b.unsure ? ' (poco leggibile)' : ''}</p>${b.many ? bulkCandidatesHtml(b.many).replace(/data-bpick=/g, `data-blk="${k}" data-bpick=`) : `<p class="empty">${esc(b.none)}</p>`}
     <div class="row"><button class="btn ghost small" data-blkfix="${k}">Inserisci a mano</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`).join('');
   const tot = rz.session.length;
-  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="ph-end">Fine lotto</button></div></div>` : cam.pending ? '' : album
+  $('ph-sess').innerHTML = openBarHtml() + (tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="ph-end">Fine lotto</button></div></div>` : cam.pending ? '' : album
     ? '<p class="hint">Fai combaciare le 9 tasche della pagina con i 9 riquadri e tocca il pulsante rosso. Tieni il telefono parallelo alla pagina ed evita i riflessi. Da «Dalla galleria»: la pagina deve riempire tutta la foto.</p>'
-    : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Le carte tagliate dal bordo della foto non vengono lette. Puoi scattare la foto dopo anche mentre legge.</p>';
+    : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Le carte tagliate dal bordo della foto non vengono lette. Puoi scattare la foto dopo anche mentre legge.</p>');
   if (photoActive()) camStart();
   autoSync();
 }
@@ -2254,7 +2363,7 @@ function sealedTileHtml(it) {
     ${sealedLogo(it, 'img')}
     ${(it.qty || 1) > 1 ? `<span class="qty">×${it.qty}</span>` : ''}
     ${it.lang !== 'it' ? `<span class="flag">${LANG_SHORT[it.lang]}</span>` : ''}
-    <div class="cap"><b>${esc(it.name)}</b><span>${esc(SEALED_LABEL[it.type] || '')}</span><span>${v != null ? money(v) + (sealedSrc(it) === 'paid' ? ' <i class="paidmark">pagato</i>' : '') : '&nbsp;'}</span></div>
+    <div class="cap"><b>${esc(it.name)}</b><span>${esc(SEALED_LABEL[it.type] || '')}</span><span>${v != null ? money(v) + (sealedSrc(it) === 'paid' ? ' <i class="paidmark">pagato</i>' : '') : '&nbsp;'}${(() => { const pv = paidVsToday(it); return pv && pv.pct != null && pv.pct !== 0 ? ` <i class="pvmark ${pv.pct > 0 ? 'up' : 'down'}">${pv.pct > 0 ? '+' : ''}${pv.pct}%</i>` : ''; })()}</span></div>
   </button>`;
 }
 function sealedList() {
@@ -2397,6 +2506,7 @@ function saveSealed() {
   else {
     it = { id: uid(), kind: 'sealed', ...draft, qty: sd.qty, value: null, valueAt: 0, date: sd.date || localDate(), notes: (sd.notes || '').trim(), list: '', addedAt: now, updatedAt: now };
     state.items.unshift(it);
+    if (shopProds) autoLink(it); else loadShops().then(() => { if (autoLink(it)) { saveState(); renderCurrent(); } });
   }
   saveState();
   setPref('sealedShop', shop);
@@ -2433,14 +2543,23 @@ function bindSealedAdd() {
 }
 /* Scheda di un sigillato. */
 function openSealed(it) {
+  if (autoLink(it)) saveState();
   const L = openLayer('', { onClose: () => renderCurrent() });
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
   const draw = () => {
     if (!state.items.includes(it)) return;
     const s = it.setId ? setInfo(it.setId) : null;
     const unit = sealedUnit(it);
-    const gain = it.value != null && it.paid != null ? (it.value - it.paid) * (it.qty || 1) : null;
-    const pct = gain != null && it.paid ? Math.round(((it.value - it.paid) / it.paid) * 100) : null;
+    const pv = paidVsToday(it);
+    const gain = pv && pv.diff != null ? pv.diff * (it.qty || 1) : it.value != null && it.paid != null ? (it.value - it.paid) * (it.qty || 1) : null;
+    const pct = pv && pv.pct != null ? pv.pct : gain != null && it.paid ? Math.round(((it.value - it.paid) / it.paid) * 100) : null;
+    const pvHtml = pv ? `<div class="pv ${pv.diff == null ? '' : pv.diff < 0 ? 'cheaper' : pv.diff > 0 ? 'dearer' : ''}">
+        <div class="pv-row"><span>Pagato</span><b>${it.paid != null ? money(it.paid) : '—'}</b></div>
+        <div class="pv-row"><span>Oggi da ${esc(SHOP_NAMES[pv.best.shop] || pv.best.shop)}${pv.best.available ? '' : ' (esaurito)'}</span><b>${money(pv.today)}</b></div>
+        <p>${pv.diff == null ? 'Scrivi il prezzo pagato per vedere se conviene ricomprarlo.'
+          : pv.diff < -0.009 ? `Costa ${money(-pv.diff)} meno di quanto l'avete pagato (${pv.pct}%): ${pv.best.available ? 'potete comprarne altri a meno.' : 'ma ora è esaurito.'}`
+          : pv.diff > 0.009 ? `È salito di ${money(pv.diff)} (+${pv.pct}%) da quando l'avete comprato.`
+          : 'Costa come l\'avete pagato.'}</p></div>` : '';
     L.sheet.innerHTML = `${sheetHead(it.name)}
       <div class="big-card">
         ${sealedLogo(it, 'cimg')}
@@ -2452,6 +2571,7 @@ function openSealed(it) {
           ${gain != null ? `<div class="m gain ${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}${pct != null ? ` (${pct >= 0 ? '+' : ''}${pct}%)` : ''}</div>` : ''}
         </div>
       </div>
+      ${pvHtml}
       <div class="field"><label>Tipo</label><div class="chips">${SEALED_TYPES.map(([k, t]) => `<button class="chip${it.type === k ? ' on' : ''}" data-stype="${k}">${t}</button>`).join('')}</div></div>
       <div class="field"><label>Lingua</label><div class="chips">${['it', 'en', 'ja'].map((l) => `<button class="chip${it.lang === l ? ' on' : ''}" data-slang="${l}">${LANGS[l]}</button>`).join('')}</div></div>
       <div class="field"><label>Espansione</label><button class="add-set pick" id="so-set">${s && s.logo ? `<img src="${esc(asset(s.logo))}" alt="">` : ''}<span class="t"><b>${esc(s ? s.name : 'Nessuna / più espansioni')}</b></span><b class="chg">Cambia</b></button></div>
@@ -2489,7 +2609,7 @@ function openSealed(it) {
       openLinkPicker(it, draw);
     } else if (e.target.closest('[data-unlink]')) {
       const k = e.target.closest('[data-unlink]').dataset.unlink;
-      it.links = (it.links || []).filter((l) => l.shop + ':' + l.pid !== k); touch(); draw();
+      it.links = (it.links || []).filter((l) => l.shop + ':' + l.pid !== k); it.autoLinked = false; touch(); draw();
     }
   });
   L.sheet.addEventListener('change', (e) => {
@@ -2553,9 +2673,56 @@ function loadShops(force) {
     if (typeof sb !== 'undefined' && sb && cloudUser && navigator.onLine && (force || Date.now() - shopAt > 10 * 60000)) {
       try { const d = await fetchShops(); setShops(d, Date.now()); idbPut('cache', 'shops', { at: shopAt, data: d }); } catch (e) { console.warn('negozi', e); }
     }
+    if (shopProds) autoLinkAll();
     return shopProds;
   })().finally(() => { shopLoading = null; });
   return shopLoading;
+}
+/* Sigillati collegati da soli ai negozi: si cerca lo stesso prodotto (tipo, lingua, nome dell'espansione e del prodotto)
+   con le regole di sameProduct. Solo per i sigillati mai collegati (links assente): se li scollegate tutti, restano scollegati. */
+function sealedMatches(it) {
+  const s = it.setId ? setInfo(it.setId) : null;
+  const label = SEALED_LABEL[it.type] || '';
+  const own = String(it.name || '').split('·').map((x) => x.trim()).filter((x) => x && x !== label && x !== (s && s.name)).join(' ');
+  const me = { kind: it.type, lang: it.lang, title: [s ? s.name : '', own].join(' ') };
+  const A = sameParts(me);
+  // Serve almeno qualcosa che distingua il prodotto: parole proprie, un numero (151) o la serie.
+  if (!A.dist.size && !A.ser && !A.nums) return [];
+  return (shopProds || []).filter((p) => {
+    if (p.kind !== me.kind || p.lang !== me.lang || isHidden(p)) return false;
+    const B = sameParts(p);
+    if (A.nums !== B.nums) return false;
+    if (!A.dist.size) return !B.dist.size && (!A.ser || A.ser === B.ser);
+    let inter = 0;
+    for (const w of A.dist) if (B.dist.has(w)) inter++;
+    return inter === A.dist.size && inter / Math.max(A.dist.size, B.dist.size) >= 0.5;
+  });
+}
+function autoLink(it) {
+  if (!shopProds || !isSealed(it) || it.links !== undefined) return false;
+  const m = sealedMatches(it);
+  if (!m.length) return false;
+  it.links = m.map((p) => ({ shop: p.shop, pid: p.pid }));
+  it.autoLinked = true;
+  it.updatedAt = Date.now();
+  return true;
+}
+function autoLinkAll() {
+  let n = 0;
+  for (const it of state.items) if (isSealed(it) && autoLink(it)) n++;
+  if (n) { saveState(); renderCurrent(); }
+}
+/* Prezzo pagato contro il prezzo di oggi nei negozi collegati (il più basso tra i disponibili). */
+function paidVsToday(it) {
+  const ps = (it.links || []).map((l) => shopByKey.get(l.shop + ':' + l.pid)).filter((p) => p && p.price != null);
+  const av = ps.filter((p) => p.available);
+  const pool = av.length ? av : ps;
+  if (!pool.length) return null;
+  const best = pool.reduce((a, b) => (Number(b.price) < Number(a.price) ? b : a));
+  const today = Number(best.price);
+  if (it.paid == null) return { best, today, diff: null, pct: null };
+  const diff = today - it.paid;
+  return { best, today, diff, pct: it.paid ? Math.round((diff / it.paid) * 100) : null };
 }
 const watchOf = (p) => state.items.find((i) => isSealed(i) && i.list === 'wish' && i.watch && i.watch.shop === p.shop && String(i.watch.pid) === String(p.pid));
 function shopValue(it) {
@@ -2786,6 +2953,7 @@ function openLinkPicker(it, done) {
     const i = links.findIndex((l) => l.shop === shop && String(l.pid) === pid);
     if (i >= 0) links.splice(i, 1); else links.push({ shop, pid });
     it.links = links;
+    it.autoLinked = false;
     it.updatedAt = Date.now(); saveState();
     draw();
     if (done) done();
@@ -2796,7 +2964,7 @@ function linksHtml(it) {
     const p = shopByKey.get(l.shop + ':' + l.pid);
     return `<div class="lrow static"><span class="t"><b>${esc(p ? p.title : 'Prodotto non più in elenco')}</b><span>${esc(SHOP_NAMES[l.shop] || l.shop)}${p ? ' · ' + (p.available ? 'disponibile' : 'esaurito') : ''}</span></span><span class="r">${p && p.price != null ? money(Number(p.price)) : '—'}</span><button class="mini-btn" data-unlink="${esc(l.shop + ':' + l.pid)}" aria-label="Scollega">×</button></div>`;
   }).join('');
-  return `<div class="field"><label>Prezzo nei negozi</label>${rows ? `<div class="list">${rows}</div>` : ''}<button class="btn ghost small" id="so-link" style="margin-top:6px">${rows ? 'Collega altri' : 'Collega ai negozi'}</button></div>`;
+  return `<div class="field"><label>Prezzo nei negozi${it.autoLinked ? ' <small class="muted">· collegati da soli: controlla che siano giusti</small>' : ''}</label>${rows ? `<div class="list">${rows}</div>` : ''}<button class="btn ghost small" id="so-link" style="margin-top:6px">${rows ? 'Collega altri' : 'Collega ai negozi'}</button></div>`;
 }
 function bindShops() {
   $('shop-q').addEventListener('input', debounce(() => { shLimit = 60; renderShops(); }, 200));
@@ -3010,6 +3178,7 @@ function saveBinders() { state.binders.at = Date.now(); saveState(); renderBinde
 /* ================= ALTRO: POSIZIONI, PREZZI, BACKUP ================= */
 function renderMore() {
   renderScanStats();
+  renderOpenings();
   const counts = new Map();
   for (const it of state.items) if (it.place) counts.set(it.place, (counts.get(it.place) || 0) + (it.qty || 1));
   $('places-list').innerHTML = state.places.length
@@ -3056,7 +3225,7 @@ function download(name, text, type) {
 }
 const today = () => new Date().toISOString().slice(0, 10);
 function backupJson() {
-  download(`PokeME backup ${today()}.json`, JSON.stringify({ app: 'PokeME', version: APP_VERSION, exportedAt: new Date().toISOString(), items: state.items, places: state.places, binders: state.binders, hidden: state.hidden }, null, 1), 'application/json');
+  download(`PokeME backup ${today()}.json`, JSON.stringify({ app: 'PokeME', version: APP_VERSION, exportedAt: new Date().toISOString(), items: state.items, places: state.places, binders: state.binders, hidden: state.hidden, openings: state.openings }, null, 1), 'application/json');
 }
 function backupCsv() {
   const cell = (v) => { const s = v == null ? '' : String(v); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
@@ -3083,11 +3252,120 @@ async function restoreBackup(file) {
   }
   for (const p of data.places || []) if (typeof p === 'string' && !state.places.includes(p)) state.places.push(p);
   if (data.binders && Array.isArray(data.binders.list) && (data.binders.at || 0) > (state.binders.at || 0)) state.binders = data.binders;
+  if (data.openings && typeof data.openings === 'object') for (const [k, v] of Object.entries(data.openings)) if (v && (!state.openings[k] || (v.at || 0) > (state.openings[k].at || 0))) state.openings[k] = v;
   if (data.hidden && typeof data.hidden === 'object') for (const [k, v] of Object.entries(data.hidden)) if (v && (!state.hidden[k] || (v.at || 0) > (state.hidden[k].at || 0))) state.hidden[k] = v;
   mergeDupes();
   saveState();
   renderCurrent();
   toast(`Ripristino fatto: ${added} schede aggiunte, ${updated} aggiornate.`);
+}
+
+/* ================= ANDAMENTO DEL VALORE =================
+   Ogni notte DR HUB (funzione pokemon-valore) salva il valore della collezione in pokemon_value_history.
+   Qui: il grafico (una linea, tocca o muovi il dito per leggere un giorno), la variazione nel periodo,
+   le carte salite e scese di più nell'ultima settimana e l'elenco dei valori giorno per giorno. */
+const VH_RANGES = [[30, '30 giorni'], [90, '3 mesi'], [365, '1 anno'], [0, 'Tutto']];
+let vhRange = pref('vhRange', 90);
+async function openValueHistory() {
+  const L = openLayer(`${sheetHead('Andamento del valore')}<div id="vh-body"><p class="loading">Carico lo storico…</p></div>`);
+  if (!cloudUser || !cloud.col) { L.sheet.querySelector('#vh-body').innerHTML = '<p class="empty"><b>Serve l\'accesso</b>Lo storico del valore è su DR HUB: accedi in Altro → Collezione online.</p>'; return; }
+  let rows;
+  try {
+    const { data, error } = await sb.from('pokemon_value_history').select('day,value_cards,value_sealed,cards,dex').eq('collection_id', cloud.col).order('day');
+    if (error) throw error;
+    rows = data.map((r) => ({ day: r.day, v: Number(r.value_cards) + Number(r.value_sealed), c: Number(r.value_cards), s: Number(r.value_sealed), cards: r.cards, dex: r.dex }));
+  } catch (e) { L.sheet.querySelector('#vh-body').innerHTML = '<p class="empty"><b>Non riesco a leggere lo storico</b>Serve la connessione.</p>'; return; }
+  // Carte salite e scese: oggi contro una settimana fa (i prezzi di ogni carta sono salvati giorno per giorno).
+  let moves = [];
+  if (rows.length > 1) {
+    const last = rows[rows.length - 1].day;
+    const weekAgo = rows.filter((r) => r.day <= vhMinus(last, 7)).pop() || rows[0];
+    try {
+      const { data } = await sb.from('pokemon_value_history').select('day,prices').eq('collection_id', cloud.col).in('day', [weekAgo.day, last]);
+      const a = (data.find((r) => r.day === weekAgo.day) || {}).prices || {}, b = (data.find((r) => r.day === last) || {}).prices || {};
+      const seen = new Set();
+      for (const it of owned()) {
+        const k = `${it.card}|${it.variant === 'reverse' ? 'r' : 'n'}`;
+        if (seen.has(k) || !(a[k] > 0) || !(b[k] > 0) || Math.abs(b[k] - a[k]) < 0.2) continue;
+        seen.add(k);
+        moves.push({ it, a: a[k], b: b[k], d: b[k] - a[k] });
+      }
+    } catch (e) { moves = []; }
+  }
+  const draw = () => {
+    const from = vhRange ? vhMinus(rows.length ? rows[rows.length - 1].day : localDate(), vhRange) : '';
+    const list = rows.filter((r) => !from || r.day > from);
+    const box = L.sheet.querySelector('#vh-body');
+    if (!rows.length) { box.innerHTML = '<p class="empty"><b>Ancora nessun valore salvato</b>Il primo arriva stanotte: poi il grafico si riempie un giorno alla volta.</p>'; return; }
+    const first = list[0], last = list[list.length - 1], diff = last.v - first.v;
+    const up = moves.filter((m) => m.d > 0).sort((x, y) => y.d - x.d).slice(0, 5), down = moves.filter((m) => m.d < 0).sort((x, y) => x.d - y.d).slice(0, 5);
+    const moveRow = (m) => `<button class="lrow vh-move" data-item="${esc(m.it.id)}">${imgTag(m.it.img, 'cimg', 'low', m.it.name)}<span class="t"><b>${esc(m.it.name)}</b><span>${esc(setNameOf(m.it))} · ${esc(m.it.n)}</span></span><span class="r">${money(m.b)}<small class="${m.d > 0 ? 'ok' : 'ko'}">${m.d > 0 ? '+' : '−'}${money(Math.abs(m.d))}</small></span></button>`;
+    box.innerHTML = `
+      <div class="vh-hero"><b>${money(last.v)}</b><span class="${diff >= 0 ? 'up' : 'down'}">${list.length > 1 ? `${diff >= 0 ? '+' : '−'}${money(Math.abs(diff))} (${first.v ? (diff >= 0 ? '+' : '−') + Math.abs(Math.round((diff / first.v) * 1000) / 10).toLocaleString('it-IT') + '%' : '—'}) dal ${dateIt(first.day)}` : `al ${dateIt(last.day)}`}</span></div>
+      <div class="chips vh-ranges">${VH_RANGES.map(([n, t]) => `<button class="chip${vhRange === n ? ' on' : ''}" data-vr="${n}">${t}</button>`).join('')}</div>
+      ${list.length > 1 ? vhChart(list) : '<p class="hint">Per ora c\'è un solo giorno: il grafico si riempie una notte alla volta.</p>'}
+      ${up.length ? `<div class="field"><label>Salite di più in una settimana</label><div class="list">${up.map(moveRow).join('')}</div></div>` : ''}
+      ${down.length ? `<div class="field"><label>Scese di più in una settimana</label><div class="list">${down.map(moveRow).join('')}</div></div>` : ''}
+      <details class="vh-table"><summary>Valori giorno per giorno</summary><table><thead><tr><th>Giorno</th><th>Carte</th><th>Sigillati</th><th>Totale</th></tr></thead><tbody>${list.slice().reverse().map((r) => `<tr><td>${dateIt(r.day)}</td><td>${money(r.c)}</td><td>${money(r.s)}</td><td><b>${money(r.v)}</b></td></tr>`).join('')}</tbody></table></details>
+      <p class="hint">Il valore si salva ogni notte su DR HUB con i prezzi Cardmarket del giorno. Se una carta sale molto (almeno +30% e +2 € in una settimana) arriva un messaggio su Telegram.</p>`;
+    bindVhChart(box, list);
+  };
+  draw();
+  L.sheet.addEventListener('click', (e) => {
+    const r = e.target.closest('[data-vr]');
+    if (r) { vhRange = Number(r.dataset.vr); setPref('vhRange', vhRange); draw(); return; }
+    const m = e.target.closest('.vh-move');
+    if (m) openItem(m.dataset.item);
+  });
+}
+function vhMinus(day, n) { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); }
+/* Grafico a linea: un solo valore, quindi niente legenda; griglia leggera; la linea è rossa come l'app. */
+function vhChart(list) {
+  const W = 340, H = 170, P = { l: 46, r: 10, t: 12, b: 24 };
+  const vs = list.map((r) => r.v);
+  let lo = Math.min(...vs), hi = Math.max(...vs);
+  if (hi - lo < 1) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.12; lo = Math.max(0, lo - pad); hi += pad;
+  const x = (i) => P.l + (i / (list.length - 1)) * (W - P.l - P.r);
+  const y = (v) => P.t + (1 - (v - lo) / (hi - lo)) * (H - P.t - P.b);
+  const ticks = [lo, (lo + hi) / 2, hi];
+  const line = list.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(r.v).toFixed(1)}`).join('');
+  const area = `${line}L${x(list.length - 1).toFixed(1)},${H - P.b}L${x(0).toFixed(1)},${H - P.b}Z`;
+  const fmt = (v) => (v >= 1000 ? Math.round(v).toLocaleString('it-IT') : Math.round(v)) + ' €';
+  return `<div class="vh-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Valore della collezione dal ${dateIt(list[0].day)} al ${dateIt(list[list.length - 1].day)}">
+    ${ticks.map((t) => `<line class="g" x1="${P.l}" x2="${W - P.r}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}"/><text class="ax" x="${P.l - 6}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end">${fmt(t)}</text>`).join('')}
+    <text class="ax" x="${P.l}" y="${H - 6}">${dateIt(list[0].day).slice(0, 5)}</text><text class="ax" x="${W - P.r}" y="${H - 6}" text-anchor="end">${dateIt(list[list.length - 1].day).slice(0, 5)}</text>
+    <path class="area" d="${area}"/><path class="ln" d="${line}"/>
+    <circle class="end" cx="${x(list.length - 1).toFixed(1)}" cy="${y(list[list.length - 1].v).toFixed(1)}" r="4"/>
+    <g class="cross" style="display:none"><line x1="0" x2="0" y1="${P.t}" y2="${H - P.b}"/><circle r="4.5"/></g>
+    <rect class="hit" x="${P.l}" y="0" width="${W - P.l - P.r}" height="${H}"/>
+  </svg><div class="vh-tip" hidden></div></div>`;
+}
+function bindVhChart(box, list) {
+  const svg = box.querySelector('.vh-chart svg');
+  if (!svg) return;
+  const tip = box.querySelector('.vh-tip'), cross = svg.querySelector('.cross');
+  const W = 340, H = 170, P = { l: 46, r: 10, t: 12, b: 24 };
+  const vs = list.map((r) => r.v);
+  let lo = Math.min(...vs), hi = Math.max(...vs);
+  if (hi - lo < 1) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.12; lo = Math.max(0, lo - pad); hi += pad;
+  const show = (e) => {
+    const r = svg.getBoundingClientRect();
+    const px = ((e.clientX - r.left) / r.width) * W;
+    const i = Math.max(0, Math.min(list.length - 1, Math.round(((px - P.l) / (W - P.l - P.r)) * (list.length - 1))));
+    const cx = P.l + (i / (list.length - 1)) * (W - P.l - P.r), cy = P.t + (1 - (list[i].v - lo) / (hi - lo)) * (H - P.t - P.b);
+    cross.style.display = '';
+    cross.querySelector('line').setAttribute('x1', cx); cross.querySelector('line').setAttribute('x2', cx);
+    cross.querySelector('circle').setAttribute('cx', cx); cross.querySelector('circle').setAttribute('cy', cy);
+    tip.hidden = false;
+    tip.innerHTML = `<b>${money(list[i].v)}</b><span>${dateIt(list[i].day)} · ${numFmt.format(list[i].cards)} carte · Pokédex ${list[i].dex}</span>`;
+    tip.style.left = Math.min(Math.max((cx / W) * 100, 18), 82) + '%';
+  };
+  const hide = () => { cross.style.display = 'none'; tip.hidden = true; };
+  svg.addEventListener('pointerdown', show);
+  svg.addEventListener('pointermove', show);
+  svg.addEventListener('pointerleave', hide);
 }
 
 /* ================= CARTA CHE SI INCLINA =================
@@ -3283,7 +3561,7 @@ function bind() {
   bindSealedAdd();
   bindBulk();
   bindShops();
-  $('totals').addEventListener('click', (e) => { if (e.target.closest('#tot-sets')) showScreen('sets'); else if (e.target.closest('#tot-dex')) showScreen('dex'); });
+  $('totals').addEventListener('click', (e) => { if (e.target.closest('#tot-sets')) showScreen('sets'); else if (e.target.closest('#tot-dex')) showScreen('dex'); else if (e.target.closest('#tot-val')) openValueHistory(); });
   $('sets-back').onclick = () => showScreen('collection');
   bindPhoto();
   $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });

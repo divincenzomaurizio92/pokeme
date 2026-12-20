@@ -1,7 +1,9 @@
 // PokeME · funzione «pokemon-negozi» (Fase 3, 20/12/2026).
 // La chiama pg_cron ogni 30 minuti con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»).
 // Legge i prodotti Pokémon dei negozi, li salva in pokemon_shop_products e prepara gli avvisi in pokemon_alerts:
-//  · 🔻 sotto la soglia e ✅ di nuovo disponibile, per i sigillati nei Desideri con «watch» {shop, pid, max, back};
+//  · 🔻 sotto la soglia e ✅ di nuovo disponibile, per i sigillati nei Desideri con «watch» {shop, pid, max, back}:
+//    si guarda lo stesso prodotto in TUTTI i negozi (riconosciuto dal nome, come nell'app: sameProduct);
+//  · 📉 cali di prezzo dei sigillati: salvati senza mandarli, servono al riepilogo della domenica (pokemon-valore);
 //  · 🆕 novità e preordini di sigillati (italiano, giapponese e lingua non indicata; niente carte singole, accessori, contenitori né gadget).
 // Avvisi solo a Maurizio, con il bot dell'Hub (TELEGRAM_BOT_TOKEN; il numero si legge da budget_telegram_users, senza cambiarlo).
 // Di notte (23–8, ora di Roma) gli avvisi restano in attesa; alle 8 un messaggio unico con la notte e le novità del giorno prima.
@@ -137,6 +139,41 @@ async function telegram(text: string): Promise<boolean> {
   }
   return true;
 }
+// Lo stesso prodotto in negozi diversi: copia di sameProduct dell'app (app.js). Si tolgono le parole di tutti
+// (Pokémon, buste, set, la serie, sigle e codici) e si confrontano quelle che lo distinguono; tipo, lingua e numeri uguali.
+const SAME_GEN = new Set("pokemon gcc tcg carte carta card cards game il la lo le i gli di da del della dello dei delle con e ed in a al per the of and box scatola scatole set ita it eng en jap jp italiano italiana inglese buste busta bustine bustina pack packs collezione collection pz edizione nuovo nuova x display allenatore fuoriclasse elite trainer blister tin premium speciale special mini sigillato sealed preordine".split(" "));
+const SAME_SERIES = new Set("scarlatto violetto megaevoluzione megaevoluzioni spada scudo sole luna".split(" "));
+const sameCache = new Map<string, { nums: string; ser: string; dist: Set<string> }>();
+function sameParts(title: string) {
+  let r = sameCache.get(title);
+  if (r) return r;
+  const t = String(title || "").replace(/\([^)]*\)/g, " ").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const mixed = /[a-z]/.test(t);
+  const nums = new Set<string>(), ser = new Set<string>(), dist = new Set<string>();
+  for (let x of t.split(/[^A-Za-z0-9.]+/)) {
+    x = x.replace(/^\.+|\.+$/g, "");
+    if (!x || (mixed && /^[A-Z]{2,4}$/.test(x))) continue;
+    x = x.toLowerCase();
+    if (/^pk\d+/.test(x) || /^[a-z]{1,3}\d{1,3}[a-z]?$/.test(x)) continue;
+    if (/^\d+(\.\d+)?$/.test(x)) nums.add(x);
+    else if (SAME_SERIES.has(x)) ser.add(x);
+    else if (!SAME_GEN.has(x) && x.length > 1) dist.add(x);
+  }
+  r = { nums: [...nums].sort().join(" "), ser: [...ser].sort().join(" "), dist };
+  sameCache.set(title, r);
+  return r;
+}
+function sameProduct(a: { kind: string; lang: string; title: string }, b: { kind: string; lang: string; title: string }) {
+  if (a.kind !== b.kind || a.lang !== b.lang) return false;
+  const A = sameParts(a.title), B = sameParts(b.title);
+  if (A.nums !== B.nums) return false;
+  if (!A.dist.size && !B.dist.size) return Boolean(A.ser) && A.ser === B.ser;
+  if (!A.dist.size || !B.dist.size) return false;
+  let inter = 0;
+  for (const w of A.dist) if (B.dist.has(w)) inter++;
+  return inter === Math.min(A.dist.size, B.dist.size) && inter / Math.max(A.dist.size, B.dist.size) >= 0.5;
+}
+
 async function addAlert(kind: string, key: string, text: string, shop?: string, pid?: string, sent = false) {
   await db("pokemon_alerts?on_conflict=dedupe_key", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
     body: JSON.stringify([{ kind, dedupe_key: key, text, shop: shop || null, pid: pid || null, sent_at: sent ? new Date().toISOString() : null }]) });
@@ -172,6 +209,8 @@ Deno.serve(async (req) => {
   const items = await db("rpc/pokemon_watches", { method: "POST", body: "{}" });
   const watches = (items || []).map((r: any) => ({ id: r.id, name: r.data?.name, w: r.data?.watch })).filter((x: any) => x.w && x.w.shop && x.w.pid);
 
+  const prevAll = new Map<string, any>();   // «negozio:id» → com'era prima di questo giro (prezzo, disponibile)
+  const allNow: P[] = [];                    // tutti i prodotti letti in questo giro, di tutti i negozi
   for (const { s, ps, err } of read as any[]) {
     if (!ps) { report[s.id] = `errore: ${err}`; console.log(JSON.stringify({ negozio: s.id, errore: err })); continue; }
     // Il database dà al massimo 1.000 righe per volta: si leggono tutte, a pagine.
@@ -182,6 +221,7 @@ Deno.serve(async (req) => {
       if (!part || part.length < 1000) break;
     }
     const prev = new Map((old || []).map((o: any) => [o.pid, o]));
+    for (const o of old) prevAll.set(`${s.id}:${o.pid}`, o);
     const firstRun = prev.size === 0;
     const now = new Date().toISOString();
     const fresh: any[] = [], known: any[] = [], novita: P[] = [];
@@ -190,6 +230,7 @@ Deno.serve(async (req) => {
     for (const p of ps) {
       if (seen.has(p.pid)) continue;
       seen.add(p.pid);
+      allNow.push(p);
       const o: any = prev.get(p.pid);
       const row: any = { shop: p.shop, pid: p.pid, title: p.title, url: p.url, image: p.image, price: p.price, available: p.available, lang: p.lang, kind: p.kind, preorder: p.preorder, last_seen: now };
       if (!o) {
@@ -200,14 +241,9 @@ Deno.serve(async (req) => {
         row.avail_changed_at = o.available !== p.available ? now : undefined;
         known.push(row);
       }
-      // Sorvegliati
-      for (const w of watches.filter((x: any) => x.w.shop === p.shop && String(x.w.pid) === p.pid)) {
-        const max = Number(w.w.max) || 0;
-        if (max && p.available && p.price !== null && p.price <= max)
-          await addAlert("under", `under:${w.id}:${p.price}`, `🔻 ${p.title} a ${money(p.price)} da ${s.nome} (vostra soglia ${money(max)})\n${p.url}`, p.shop, p.pid);
-        if (w.w.back && o && !o.available && p.available)
-          await addAlert("back", `back:${w.id}:${now.slice(0, 16)}`, `✅ Di nuovo disponibile da ${s.nome}: ${p.title} — ${money(p.price)}\n${p.url}`, p.shop, p.pid);
-      }
+      // Cali di prezzo dei sigillati (italiano, giapponese o lingua non indicata): per il riepilogo della domenica.
+      if (o && o.price != null && p.price != null && p.price < Number(o.price) && p.available && ["it", "ja", "?"].includes(p.lang) && SEALED_KINDS.includes(p.kind))
+        await addAlert("drop", `drop:${p.shop}:${p.pid}:${Number(o.price)}:${p.price}`, `${p.title} da ${s.nome}: ${money(Number(o.price))} → ${money(p.price)}\n${p.url}`, p.shop, p.pid, true);
     }
     // Novità: una per messaggio fino a 10 per negozio; oltre, un solo riepilogo (protezione contro le raffiche).
     nuovi = novita.length;
@@ -228,13 +264,35 @@ Deno.serve(async (req) => {
     report[s.id] = { prodotti: seen.size, nuovi, prima_volta: firstRun };
   }
 
+  // 2b) Sorvegliati, in tutti i negozi: il prodotto scelto più gli stessi prodotti degli altri negozi.
+  const byKey = new Map(allNow.map((p) => [`${p.shop}:${p.pid}`, p]));
+  const nowIso = new Date().toISOString();
+  for (const w of watches) {
+    const k0 = `${w.w.shop}:${w.w.pid}`;
+    const base: any = byKey.get(k0) || (await db(`pokemon_shop_products?select=shop,pid,title,kind,lang&shop=eq.${encodeURIComponent(w.w.shop)}&pid=eq.${encodeURIComponent(String(w.w.pid))}`))?.[0];
+    if (!base) continue;
+    const group = allNow.filter((q) => `${q.shop}:${q.pid}` === k0 || (q.shop !== base.shop && sameProduct(base, q)));
+    const max = Number(w.w.max) || 0;
+    for (const q of group) {
+      const nome = SHOPS.find((x) => x.id === q.shop)?.nome || q.shop;
+      const o = prevAll.get(`${q.shop}:${q.pid}`);
+      const altro = `${q.shop}:${q.pid}` === k0 ? "" : " (stesso prodotto in un altro negozio)";
+      if (max && q.available && q.price !== null && q.price <= max)
+        await addAlert("under", `under:${w.id}:${q.shop}:${q.pid}:${q.price}`, `🔻 ${q.title} a ${money(q.price)} da ${nome}${altro} — vostra soglia ${money(max)}\n${q.url}`, q.shop, q.pid);
+      // Di nuovo disponibile: era esaurito, oppure un negozio (già letto altre volte) lo mette in vendita per la prima volta.
+      const firstSeen = !o && prevAll.size > 0 && [...prevAll.keys()].some((x) => x.startsWith(q.shop + ":"));
+      if (w.w.back && q.available && ((o && !o.available) || firstSeen))
+        await addAlert("back", `back:${w.id}:${q.shop}:${q.pid}:${nowIso.slice(0, 16)}`, `✅ Disponibile da ${nome}${altro}: ${q.title} — ${money(q.price)}\n${q.url}`, q.shop, q.pid);
+    }
+  }
+
   // 3) Invio: di giorno subito; di notte in attesa; alle 8 il messaggio del mattino.
   const { hour, day } = rome();
   let inviati = 0;
   if (hour >= 8 && hour < 23) {
     const digestKey = `digest:${day}`;
     const done = await db(`pokemon_alerts?select=id&dedupe_key=eq.${encodeURIComponent(digestKey)}`);
-    const pending = await db("pokemon_alerts?select=id,kind,text&sent_at=is.null&kind=neq.digest&order=id.asc&limit=200");
+    const pending = await db("pokemon_alerts?select=id,kind,text&sent_at=is.null&kind=not.in.(digest,drop,week)&order=id.asc&limit=200");
     if (!done?.length) {
       // Messaggio del mattino: avvisi della notte + tutte le novità del giorno prima.
       const y = rome(new Date(Date.now() - 864e5)).day;

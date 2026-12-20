@@ -152,9 +152,14 @@ async function syncPlaces() {
   const hidden = { ...RH };
   for (const [k, v] of Object.entries(state.hidden || {})) if (v && (!hidden[k] || (v.at || 0) > (hidden[k].at || 0))) hidden[k] = v;
   if (JSON.stringify(hidden) !== JSON.stringify(state.hidden || {})) { state.hidden = hidden; localChanged = true; }
+  // Aperture di bustine: per ogni apertura vince l'ultima modifica (anche l'eliminazione, che resta come { del: true }).
+  const RO = remoteSettings.openings && typeof remoteSettings.openings === 'object' ? remoteSettings.openings : {};
+  const openings = { ...RO };
+  for (const [k, v] of Object.entries(state.openings || {})) if (v && (!openings[k] || (v.at || 0) > (openings[k].at || 0))) openings[k] = v;
+  if (JSON.stringify(openings) !== JSON.stringify(state.openings || {})) { state.openings = openings; localChanged = true; }
   if (localChanged) persistState();
-  if (!R || JSON.stringify(merged) !== JSON.stringify(R) || JSON.stringify(binders) !== JSON.stringify(RB) || JSON.stringify(hidden) !== JSON.stringify(RH)) {
-    const { error: e2 } = await sb.from('pokemon_collections').update({ settings: { ...remoteSettings, places: merged, binders, hidden } }).eq('id', cloud.col);
+  if (!R || JSON.stringify(merged) !== JSON.stringify(R) || JSON.stringify(binders) !== JSON.stringify(RB) || JSON.stringify(hidden) !== JSON.stringify(RH) || JSON.stringify(openings) !== JSON.stringify(RO)) {
+    const { error: e2 } = await sb.from('pokemon_collections').update({ settings: { ...remoteSettings, places: merged, binders, hidden, openings } }).eq('id', cloud.col);
     if (e2) throw e2;
   }
   cloud.placesBase = [...merged];
