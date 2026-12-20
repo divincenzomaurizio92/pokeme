@@ -350,3 +350,15 @@ button.tot.link b { color: var(--red); }
 
 /* Nascosti (v14) */
 .shop-row.hid { opacity: 0.5; }
+
+/* v15 · Pagina album 3×3 */
+.ph-mode { margin-bottom: 8px; }
+.ph-mode button { padding: 7px 6px; font-size: 0.9rem; }
+.ph-grid { display: none; }
+.ph-cam.album { height: min(46vh, 133vw); }
+.ph-cam.album .ph-frame { display: none; }
+.ph-cam.album .ph-grid { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  height: 94%; aspect-ratio: 189 / 264; max-width: 94%; border: 2px solid rgba(255,255,255,0.8); border-radius: 6px; pointer-events: none; }
+.ph-cam.album .ph-grid i { border: 1px dashed rgba(255,255,255,0.55); }
+.ph-block.dup { border-left: 4px solid var(--red); padding-left: 8px; }
+.ph-dropall { justify-content: flex-end; margin: 4px 0; }

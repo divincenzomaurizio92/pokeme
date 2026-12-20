@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1471,7 +1471,7 @@ function bindBulk() {
    Fotocamera dentro l'app: si scatta, Claude legge quello che è stampato (funzione «pokemon-scan» su DR HUB),
    poi ogni carta passa dalla stessa ricerca della Rinfusa. Prima Haiku (economico); se qualcosa non torna, Sonnet.
    Le carte sicure entrano subito nel mucchio; le altre restano sotto da scegliere con un tocco. */
-const cam = { stream: null, starting: false, pending: 0, blocks: [], lastAdded: [] };
+const cam = { stream: null, starting: false, pending: 0, blocks: [], lastAdded: [], mode: pref('phMode', 'free') };
 const USD_EUR = 0.92; // solo per il contatore «circa … €»
 function scanStats() {
   const month = localDate().slice(0, 7);
@@ -1497,7 +1497,7 @@ async function camStart() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('ph-cam').classList.add('nocam'); return; }
   cam.starting = true;
   try {
-    const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1920 } } });
+    const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 3072 } } });
     if (!photoActive()) { st.getTracks().forEach((t) => t.stop()); return; }
     cam.stream = st;
     const v = $('ph-video');
@@ -1526,7 +1526,8 @@ function renderPhoto() {
   const box = $('add-photo');
   if (!box.dataset.ready) {
     box.dataset.ready = '1';
-    box.innerHTML = `<div class="ph-cam" id="ph-cam"><video id="ph-video" playsinline muted autoplay></video><div class="ph-frame"></div>
+    box.innerHTML = `<div class="seg ph-mode" id="ph-mode"><button data-pm="free">Carte libere</button><button data-pm="album">Pagina album 3×3</button></div>
+      <div class="ph-cam" id="ph-cam"><video id="ph-video" playsinline muted autoplay></video><div class="ph-frame"></div><div class="ph-grid" id="ph-grid">${'<i></i>'.repeat(9)}</div>
         <div class="ph-busy" id="ph-busy" hidden></div></div>
       <div class="ph-bar">
         <div class="ph-side"><button class="btn ghost rev-btn" id="ph-rev" aria-label="Le carte della prossima foto sono Reverse">R</button></div>
@@ -1539,22 +1540,33 @@ function renderPhoto() {
       <div id="ph-sess"></div>`;
   }
   $('ph-rev').classList.toggle('on', rz.rev);
+  const album = cam.mode === 'album';
+  for (const b of $('ph-mode').querySelectorAll('button')) b.classList.toggle('on', b.dataset.pm === cam.mode);
+  $('ph-cam').classList.toggle('album', album);
+  $('ph-rev').setAttribute('aria-label', album ? 'Le carte di questa pagina sono Reverse' : 'Le carte della prossima foto sono Reverse');
   const busy = $('ph-busy');
   busy.hidden = !cam.pending;
-  busy.textContent = cam.pending ? (cam.pending === 1 ? 'Leggo la foto…' : `Leggo ${cam.pending} foto…`) : '';
+  busy.textContent = cam.pending ? (cam.pending === 1 ? (album ? 'Leggo la pagina…' : 'Leggo la foto…') : `Leggo ${cam.pending} foto…`) : '';
   if (!cloudUser) $('ph-msg').innerHTML = '<p class="hint">Per leggere le foto serve l\'accesso: Altro → Collezione online.</p>';
   else if ($('ph-msg').dataset.login) { $('ph-msg').innerHTML = ''; }
   $('ph-msg').dataset.login = cloudUser ? '' : '1';
   $('ph-last').innerHTML = cam.lastAdded.length ? `<div class="ph-found">${cam.lastAdded.map((a) => flashHtml(a.c, a.setId, a.variant, a, 'ph:' + a.item.id)).join('')}</div>` : '';
-  $('ph-res').innerHTML = cam.blocks.map((b, k) => `<div class="ph-block" data-blk="${k}"><p class="hint"><b>Da scegliere</b> · letto «${esc(b.read)}»${b.unsure ? ' (poco leggibile)' : ''}</p>${b.many ? bulkCandidatesHtml(b.many).replace(/data-bpick=/g, `data-blk="${k}" data-bpick=`) : `<p class="empty">${esc(b.none)}</p>`}
+  $('ph-res').innerHTML = (cam.blocks.length > 1 ? `<div class="row ph-dropall"><button class="btn ghost small" id="ph-dropall">Scarta tutte (${cam.blocks.length})</button></div>` : '') + cam.blocks.map((b, k) => b.dup
+    ? `<div class="ph-block dup" data-blk="${k}"><p class="hint"><b>Già inserita in questo mucchio</b>${b.pos ? ' · tasca ' + b.pos : ''}: forse è la stessa carta vista in due foto.</p>
+      <div class="ph-found">${flashHtml(b.dup.c, b.dup.setId, b.dup.variant, { merged: false, item: {} }, 'nodo').replace(/<button[^>]*>Annulla<\/button>/, '')}</div>
+      <div class="row"><button class="btn primary small" data-blkagain="${k}">È un'altra copia: aggiungi</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`
+    : `<div class="ph-block" data-blk="${k}"><p class="hint"><b>Da scegliere</b>${b.pos ? ' · tasca ' + b.pos : ''} · letto «${esc(b.read)}»${b.unsure ? ' (poco leggibile)' : ''}</p>${b.many ? bulkCandidatesHtml(b.many).replace(/data-bpick=/g, `data-blk="${k}" data-bpick=`) : `<p class="empty">${esc(b.none)}</p>`}
     <div class="row"><button class="btn ghost small" data-blkfix="${k}">Inserisci a mano</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`).join('');
   const tot = rz.session.length;
-  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="ph-end">Fine mucchio</button></div></div>` : cam.pending ? '' : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Puoi scattare la foto dopo anche mentre legge.</p>';
+  $('ph-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="ph-end">Fine mucchio</button></div></div>` : cam.pending ? '' : album
+    ? '<p class="hint">Fai combaciare le 9 tasche della pagina con i 9 riquadri e tocca il pulsante rosso. Tieni il telefono parallelo alla pagina ed evita i riflessi. Da «Dalla galleria»: la pagina deve riempire tutta la foto.</p>'
+    : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Le carte tagliate dal bordo della foto non vengono lette. Puoi scattare la foto dopo anche mentre legge.</p>';
   if (photoActive()) camStart();
 }
 async function scanCall(b64, modello) {
   if (!sb || !cloudUser) throw new Error('login');
-  const { data, error } = await sb.functions.invoke('pokemon-scan', { body: { immagine: b64, modello } });
+  const body = Array.isArray(b64) ? { immagini: b64, modo: 'album', modello: 'veloce' } : { immagine: b64, modello };
+  const { data, error } = await sb.functions.invoke('pokemon-scan', { body });
   if (data && data.costo) addScanCost(data.costo);
   if (error || !data || !data.ok) throw new Error((data && data.error) || (error && error.message) || 'errore');
   return data.carte || [];
@@ -1583,6 +1595,28 @@ function readMatches(x, c, setId) {
   return true;
 }
 const hasNumber = (x) => !!(x.promo || x.numero);
+/* Il numero non torna, ma l'espansione sì (dal codice «30C» o dal totale «/128»): si cerca la carta per nome dentro quelle espansioni.
+   Si uniscono le espansioni del codice e quelle del totale (uno dei due può essere letto male): se in tutte insieme c'è
+   un solo Pokémon con quel nome, è lui; altrimenti restano le scelte, già ristrette. */
+async function byNameInSet(x) {
+  if (!x.nome || x.promo || (!x.codice && !x.totale)) return null;
+  const ix = await loadIndex('x');
+  const ids = new Set();
+  if (x.codice) { const codes = await loadCodes().catch(() => null); for (const id of (codes && codes.get(String(x.codice).toUpperCase())) || []) ids.add(id); }
+  const t = x.totale ? parseInt(String(x.totale).replace(/\D/g, ''), 10) : 0;
+  // Il totale stampato è quello «ufficiale» (senza le rare segrete); solo se nessuna espansione lo ha si guarda il totale completo.
+  // Troppe espansioni con quel totale (per esempio 30): il totale non aiuta e si usa solo il codice.
+  if (t) { let L = ix.sets.filter((s) => s.official === t); if (!L.length) L = ix.sets.filter((s) => s.total === t); if (L.length <= 8) for (const s of L) ids.add(s.id); }
+  if (!ids.size || ids.size > 10) return null;
+  const n = normName(x.nome), found = [];
+  for (const id of ids) {
+    let d = null;
+    try { d = await setCards(catLang('x'), id); } catch (e) { d = null; }
+    for (const c of (d && d.cards) || []) { const m = normName(c.name); if (m && n && (m === n || m.startsWith(n) || n.startsWith(m))) found.push({ c, s: ix.byId.get(id) || { id, name: id } }); }
+  }
+  if (found.length === 1) return { one: { c: found[0].c, setId: found[0].s.id }, ok: true };
+  return found.length ? { many: found.slice(0, 30) } : null;
+}
 /* → { one, ok } (ok = confermata dal catalogo) · { many } · { none } */
 async function resolveRead(x) {
   if (x.lingua === 'ja') return { none: 'Carta giapponese: per ora si aggiunge da «Per espansione».' };
@@ -1599,18 +1633,24 @@ async function resolveRead(x) {
     if (r.many && (!best || !best.many)) best = r;
     else if (!best) best = r;
   }
+  const inSet = await byNameInSet(x).catch(() => null);
+  if (inSet && inSet.one) return inSet;
+  // Le scelte con lo stesso nome nell'espansione letta valgono più di quelle trovate solo per numero.
+  if (inSet && inSet.many) best = inSet;
   return best || { none: 'Non trovata nel catalogo.' };
 }
 async function shoot(b64) {
+  const album = Array.isArray(b64);
   cam.pending++; countScan(); renderPhoto();
   const rev = rz.rev; rz.rev = false;
   try {
     let read = await scanCall(b64, 'veloce');
     let res = await Promise.all(read.map((x) => resolveRead(x)));
-    // Sonnet (20 volte più caro) solo se Haiku ha letto un numero che il catalogo non conferma.
+    // Sonnet (20 volte più caro) solo con 1–2 carte e un numero letto che il catalogo non conferma.
+    // Con 3 o più carte (e nelle pagine dell'album) le carte non confermate vanno subito in «Da scegliere».
     // Le carte confermate entrano anche se Haiku si diceva incerto; senza numero si sceglie per nome, senza Sonnet.
     const doubt = (L, R) => L.some((x, k) => hasNumber(x) && !R[k].ok);
-    if (!read.length || doubt(read, res)) {
+    if (!album && read.length < 3 && (!read.length || doubt(read, res))) {
       try {
         const read2 = await scanCall(b64, 'preciso');
         const res2 = await Promise.all(read2.map((x) => resolveRead(x)));
@@ -1618,12 +1658,15 @@ async function shoot(b64) {
         if (read2.length && (good(res2) > good(res) || (good(res2) === good(res) && read2.length > read.length))) { read = read2; res = res2; }
       } catch (e) { /* resta la lettura di Haiku */ }
     }
-    if (!read.length) { toast('Nella foto non vedo carte leggibili: avvicinati al bordo in basso.'); return; }
+    if (!read.length) { toast(album ? 'Nella pagina non vedo carte leggibili: fai combaciare le tasche con i riquadri.' : 'Nella foto non vedo carte leggibili: avvicinati al bordo in basso.'); return; }
     const added = [];
+    // Una carta già entrata in questo mucchio non rientra da sola: spesso è la riga sopra o sotto vista in due foto.
+    const inPile = new Set(rz.session.map((e) => e.setId + '|' + normNum(e.n)));
     for (let k = 0; k < read.length; k++) {
-      const r = res[k], x = read[k];
-      if (r.one && r.ok) added.push(await bulkAdd(r.one.c, r.one.setId, { quiet: true, rev, lang: x.lingua === 'en' ? 'en' : 'it' }));
-      else cam.blocks.push({ read: readLabel(x), unsure: !x.sicura, lang: x.lingua === 'en' ? 'en' : 'it', rev, many: r.many, none: r.none, q: readQueries(x)[0] || '' });
+      const r = res[k], x = read[k], lang = x.lingua === 'en' ? 'en' : 'it', pos = album ? x.tasca : 0;
+      if (r.one && r.ok && inPile.has(r.one.setId + '|' + normNum(r.one.c.n))) cam.blocks.push({ dup: { c: r.one.c, setId: r.one.setId, variant: rev ? 'reverse' : 'normal' }, lang, rev, pos });
+      else if (r.one && r.ok) { const a = await bulkAdd(r.one.c, r.one.setId, { quiet: true, rev, lang }); added.push(a); inPile.add(r.one.setId + '|' + normNum(r.one.c.n)); }
+      else cam.blocks.push({ read: readLabel(x), unsure: !x.sicura, lang, rev, pos, many: r.many, none: r.none, q: readQueries(x)[0] || '' });
     }
     if (added.length) cam.lastAdded = added;
     if (added.length && navigator.vibrate) navigator.vibrate(30);
@@ -1641,9 +1684,69 @@ async function shoot(b64) {
     renderScanStats();
   }
 }
+/* Pagina dell'album 3×3: la foto si taglia in 9 tasche, ognuna inviata a buona risoluzione
+   (Claude rimpicciolisce ogni immagine sopra ~1.500 px: con 9 carte in una foto sola i numeri diventano illeggibili).
+   rect = la pagina dentro la foto, in frazioni (0–1). Ogni tasca prende un margine del 6% per gli spostamenti. */
+function albumCrops(src, w, h, rect) {
+  const out = [], pad = 0.06;
+  const cw = (rect.w * w) / 3, ch = (rect.h * h) / 3;
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    const x0 = Math.max(0, rect.x * w + (c - pad) * cw), x1 = Math.min(w, rect.x * w + (c + 1 + pad) * cw);
+    const y0 = Math.max(0, rect.y * h + (r - pad) * ch), y1 = Math.min(h, rect.y * h + (r + 1 + pad) * ch);
+    const x = x0, y = y0, ww = Math.max(1, x1 - x0), hh = Math.max(1, y1 - y0);
+    const k = Math.min(1, 1100 / Math.max(ww, hh));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(ww * k)); cv.height = Math.max(1, Math.round(hh * k));
+    cv.getContext('2d').drawImage(src, x, y, ww, hh, 0, 0, cv.width, cv.height);
+    out.push(cv.toDataURL('image/jpeg', 0.85).split(',')[1]);
+  }
+  return out;
+}
+/* Dove sta la griglia disegnata sull'inquadratura, in frazioni del video (il video è mostrato «a riempimento»). */
+function gridInVideo() {
+  const v = $('ph-video'), g = $('ph-grid').getBoundingClientRect(), b = $('ph-cam').getBoundingClientRect();
+  const vw = v.videoWidth, vh = v.videoHeight, k = Math.max(b.width / vw, b.height / vh);
+  const ox = (b.width - vw * k) / 2, oy = (b.height - vh * k) / 2;
+  const fx = (g.left - b.left - ox) / k / vw, fy = (g.top - b.top - oy) / k / vh;
+  return { x: fx, y: fy, w: g.width / k / vw, h: g.height / k / vh };
+}
+/* La foto a piena risoluzione della fotocamera (molto più nitida del video), se il telefono la dà nello stesso verso;
+   il video corrisponde alla parte centrale della foto con le sue stesse proporzioni. */
+async function fullPhoto(v) {
+  try {
+    if (typeof ImageCapture === 'undefined' || !cam.stream) return null;
+    const ic = new ImageCapture(cam.stream.getVideoTracks()[0]);
+    const take = ic.takePhoto({ fillLightMode: 'off' }).catch(() => ic.takePhoto());
+    const blob = await Promise.race([take, new Promise((r) => setTimeout(() => r(null), 5000))]);
+    if (!blob) return null;
+    const bmp = await createImageBitmap(blob);
+    if ((bmp.width > bmp.height) !== (v.videoWidth > v.videoHeight) || bmp.width <= v.videoWidth) { bmp.close && bmp.close(); return null; }
+    return bmp;
+  } catch (e) { return null; }
+}
+async function shootAlbum() {
+  const v = $('ph-video');
+  const g = gridInVideo();
+  const cv = $('ph-cam'); cv.classList.remove('flashed'); void cv.offsetWidth; cv.classList.add('flashed');
+  cam.pending++; renderPhoto();
+  let crops;
+  try {
+    const bmp = await fullPhoto(v);
+    if (bmp) {
+      // Il video è il centro della foto con le proporzioni del video: si riportano lì le frazioni della griglia.
+      const ar = v.videoWidth / v.videoHeight;
+      let W = bmp.width, H = bmp.height, X = 0, Y = 0;
+      if (W / H > ar) { W = H * ar; X = (bmp.width - W) / 2; } else { H = W / ar; Y = (bmp.height - H) / 2; }
+      crops = albumCrops(bmp, bmp.width, bmp.height, { x: (X + g.x * W) / bmp.width, y: (Y + g.y * H) / bmp.height, w: (g.w * W) / bmp.width, h: (g.h * H) / bmp.height });
+      bmp.close && bmp.close();
+    } else crops = albumCrops(v, v.videoWidth, v.videoHeight, g);
+  } finally { cam.pending--; }
+  shoot(crops);
+}
 function shootNow() {
   const v = $('ph-video');
   if (!cam.stream || !v.videoWidth) { $('ph-file').click(); return; }
+  if (cam.mode === 'album') { shootAlbum(); return; }
   const b64 = toJpeg(v, v.videoWidth, v.videoHeight);
   const cv = $('ph-cam'); cv.classList.remove('flashed'); void cv.offsetWidth; cv.classList.add('flashed');
   shoot(b64);
@@ -1652,7 +1755,8 @@ async function shootFile(f) {
   if (!f) return;
   try {
     const bmp = await createImageBitmap(f);
-    const b64 = toJpeg(bmp, bmp.width, bmp.height);
+    // Pagina dell'album dalla galleria: la pagina riempie la foto (si lascia solo un bordino del 2%).
+    const b64 = cam.mode === 'album' ? albumCrops(bmp, bmp.width, bmp.height, { x: 0.02, y: 0.02, w: 0.96, h: 0.96 }) : toJpeg(bmp, bmp.width, bmp.height);
     bmp.close && bmp.close();
     shoot(b64);
   } catch (e) { toast('Non riesco ad aprire questa foto.'); }
@@ -1662,7 +1766,19 @@ function bindPhoto() {
   box.addEventListener('change', (e) => { if (e.target.id === 'ph-file') { shootFile(e.target.files[0]); e.target.value = ''; } });
   box.addEventListener('click', async (e) => {
     const p = e.target.closest('[data-bpick]'), u = e.target.closest('[data-phundo]');
-    const fix = e.target.closest('[data-blkfix]'), drop = e.target.closest('[data-blkdrop]');
+    const fix = e.target.closest('[data-blkfix]'), drop = e.target.closest('[data-blkdrop]'), again = e.target.closest('[data-blkagain]');
+    const pm = e.target.closest('[data-pm]');
+    if (pm) { cam.mode = pm.dataset.pm; setPref('phMode', cam.mode); renderPhoto(); return; }
+    if (again) {
+      const b = cam.blocks[Number(again.dataset.blkagain)];
+      if (!b) return;
+      const a = await bulkAdd(b.dup.c, b.dup.setId, { quiet: true, rev: b.rev, lang: b.lang });
+      cam.blocks.splice(cam.blocks.indexOf(b), 1);
+      cam.lastAdded = [a];
+      renderPhoto();
+      return;
+    }
+    if (e.target.closest('#ph-dropall')) { cam.blocks = []; renderPhoto(); return; }
     if (p) {
       const k = Number(p.dataset.blk), b = cam.blocks[k];
       if (!b) return;

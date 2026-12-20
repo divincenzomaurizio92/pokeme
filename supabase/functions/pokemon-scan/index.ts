@@ -1,4 +1,4 @@
-// PokeME · funzione «pokemon-scan» (20/12/2026, aggiornata lo stesso giorno: ragionamento spento e registro delle letture).
+// PokeME · funzione «pokemon-scan» (20/12/2026; poi: ragionamento spento, registro delle letture, pagina dell'album 3×3).
 // Legge da una foto quello che è stampato sulle carte Pokémon (nome, codice dell'espansione, numero, totale).
 // Non decide quale carta è: la cerca poi l'app nel catalogo TCGdex, quindi Claude non può inventare carte.
 // Solo per i membri della collezione PokeME (Maurizio ed Elena). La chiave di Claude resta tra i segreti di Supabase:
@@ -6,6 +6,7 @@
 // Le foto non vengono salvate.
 //  · {immagine: base64 JPEG, modello: "veloce" | "preciso"}
 //      → { ok, carte: [{nome, codice, numero, totale, promo, lingua, sicura}], modello, costo (dollari) }
+//  · {immagini: [base64 JPEG ×1–9], modo: "album"} → le tasche di una pagina, una carta ciascuna; carte con «tasca» (1–9). Sempre Haiku.
 const SB = Deno.env.get("SUPABASE_URL")!;
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const out = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
@@ -39,8 +40,22 @@ Per OGNI carta visibile leggi SOLO quello che è stampato, senza indovinare:
 - "promo": per le carte promo senza barra, il codice intero (es. "SWSH151", "SVP 085", "SM210"), altrimenti null;
 - "lingua": "it", "en" o "ja" secondo la lingua del testo della carta;
 - "sicura": true solo se hai letto chiaramente il numero (e il totale o il codice, se ci sono); false se è sfocato, coperto, tagliato o con riflessi.
-Ignora le carte di cui non si vede per niente il bordo inferiore. Ordina le carte da sinistra a destra e dall'alto in basso.
+Leggi solo le carte che si vedono per intero o quasi. Ignora le carte tagliate dal bordo della foto (per esempio la riga sopra o sotto che si vede solo in parte): verranno fotografate dopo. Ordina le carte da sinistra a destra e dall'alto in basso.
 Rispondi SOLO con il JSON, senza altro testo: {"carte": [{"nome": ..., "codice": ..., "numero": ..., "totale": ..., "promo": ..., "lingua": ..., "sicura": ...}]}`;
+
+const CAMPI = `- "nome": il nome della carta in alto (es. "Pikachu", "Charizard ex", "Pozione"), come scritto;
+- "codice": il codice di 3 lettere dell'espansione stampato in basso a sinistra accanto al numero (es. "MEW", "PAF", "MEG", "SVI"), solo sulle carte dal 2023; altrimenti null;
+- "numero": il numero della carta in basso, la parte PRIMA della barra (es. "025", "TG05", "GG12"), così come stampato;
+- "totale": la parte DOPO la barra (es. "165"), o null se non c'è;
+- "promo": per le carte promo senza barra, il codice intero (es. "SWSH151", "SVP 085", "SM210"), altrimenti null;
+- "lingua": "it", "en" o "ja" secondo la lingua del testo della carta;
+- "sicura": true solo se hai letto chiaramente il numero (e il totale o il codice, se ci sono); false se è sfocato, coperto, tagliato o con riflessi.`;
+const PROMPT_ALBUM = (n: number) => `Ti mando ${n} immagini, ognuna preceduta da «Tasca N»: sono le tasche di una pagina di un album di carte Pokémon (soprattutto italiane).
+Ogni immagine contiene al massimo UNA carta, quella al centro: ignora i pezzi delle carte vicine che si vedono ai bordi. Una tasca può essere vuota.
+Per ogni tasca con una carta leggi SOLO quello che è stampato, senza indovinare:
+- "tasca": il numero della tasca (1–${n});
+${CAMPI}
+Rispondi SOLO con il JSON, senza altro testo, saltando le tasche vuote: {"carte": [{"tasca": ..., "nome": ..., "codice": ..., "numero": ..., "totale": ..., "promo": ..., "lingua": ..., "sicura": ...}]}`;
 
 function jsonDa(t: string): any { const m = t.match(/\{[\s\S]*\}/); if (!m) return null; try { return JSON.parse(m[0]); } catch { return null; } }
 const s = (v: unknown, n = 40) => (v === null || v === undefined || v === "" ? null : String(v).replace(/\s+/g, " ").trim().slice(0, n) || null);
@@ -51,18 +66,20 @@ Deno.serve(async (req) => {
   if (!(await membro(req.headers.get("Authorization") || ""))) return out({ ok: false, error: "non autorizzato" }, 403);
   let b: any;
   try { b = await req.json(); } catch { return out({ ok: false, error: "richiesta non valida" }, 400); }
-  const img = String(b?.immagine || "").replace(/^data:image\/\w+;base64,/, "");
-  if (!img || img.length > 9_000_000 || !/^[A-Za-z0-9+/=]+$/.test(img.slice(0, 200))) return out({ ok: false, error: "foto mancante o troppo grande" }, 400);
-  const m = MODELLI[b?.modello === "preciso" ? "preciso" : "veloce"];
+  const album = b?.modo === "album" && Array.isArray(b?.immagini);
+  const imgs = (album ? b.immagini : [b?.immagine]).map((x: unknown) => String(x || "").replace(/^data:image\/\w+;base64,/, ""));
+  const valida = (x: string) => x && x.length <= 9_000_000 && /^[A-Za-z0-9+/=]+$/.test(x.slice(0, 200));
+  if (!imgs.length || imgs.length > 9 || !imgs.every(valida) || imgs.reduce((t: number, x: string) => t + x.length, 0) > 14_000_000) return out({ ok: false, error: "foto mancante o troppo grande" }, 400);
+  const m = MODELLI[!album && b?.modello === "preciso" ? "preciso" : "veloce"];
   const key = Deno.env.get("POKEMON_ANTHROPIC_KEY") || Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) return out({ ok: false, error: "manca la chiave" }, 500);
   const chiama = (extra: Record<string, unknown>) => fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
-    body: JSON.stringify({ model: m.id, max_tokens: 2000, ...extra, messages: [{ role: "user", content: [
-      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: img } },
-      { type: "text", text: PROMPT },
-    ] }] }),
+    body: JSON.stringify({ model: m.id, max_tokens: 2000, ...extra, messages: [{ role: "user", content: album
+      ? [...imgs.flatMap((data: string, i: number) => [{ type: "text", text: `Tasca ${i + 1}` }, { type: "image", source: { type: "base64", media_type: "image/jpeg", data } }]), { type: "text", text: PROMPT_ALBUM(imgs.length) }]
+      : [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: imgs[0] } }, { type: "text", text: PROMPT }],
+    }] }),
   });
   let r = await chiama(m.extra);
   let j = await r.json().catch(() => null);
@@ -78,12 +95,13 @@ Deno.serve(async (req) => {
   const testo = (j.content || []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
   const d = jsonDa(testo);
   // Registro: solo cosa è stato letto (nome, codice, numero, sicura), per capire quando serve Sonnet. La foto non si salva.
-  const letture = (Array.isArray(d?.carte) ? d.carte : []).slice(0, 30).map((x: any) => [s(x?.nome, 30), s(x?.codice, 6), s(x?.promo, 14) || [s(x?.numero, 10), s(x?.totale, 6)].filter(Boolean).join("/"), x?.lingua, x?.sicura === true ? "sicura" : "incerta"].filter(Boolean).join(" "));
-  console.log(JSON.stringify({ modello: m.id, tin, tout, costo, carte: Array.isArray(d?.carte) ? d.carte.length : -1, letture }));
+  const letture = (Array.isArray(d?.carte) ? d.carte : []).slice(0, 30).map((x: any) => [album ? `T${s(x?.tasca, 2)}` : null, s(x?.nome, 30), s(x?.codice, 6), s(x?.promo, 14) || [s(x?.numero, 10), s(x?.totale, 6)].filter(Boolean).join("/"), x?.lingua, x?.sicura === true ? "sicura" : "incerta"].filter(Boolean).join(" "));
+  console.log(JSON.stringify({ modello: m.id, modo: album ? `album ${imgs.length}` : "foto", tin, tout, costo, carte: Array.isArray(d?.carte) ? d.carte.length : -1, letture }));
   if (!d) return out({ ok: false, error: "risposta non leggibile", costo });
   const carte = (Array.isArray(d.carte) ? d.carte : []).slice(0, 30).filter((x: any) => x && (x.numero || x.promo || x.nome)).map((x: any) => ({
     nome: s(x.nome, 60), codice: s(x.codice, 6), numero: s(x.numero, 10), totale: s(x.totale, 6), promo: s(x.promo, 14),
     lingua: ["it", "en", "ja"].includes(x.lingua) ? x.lingua : "it", sicura: x.sicura === true,
+    ...(album ? { tasca: ((n: number) => (n >= 1 && n <= 9 ? n : null))(parseInt(String(x.tasca), 10)) } : {}),
   }));
   return out({ ok: true, carte, modello: m.id, costo });
 });
