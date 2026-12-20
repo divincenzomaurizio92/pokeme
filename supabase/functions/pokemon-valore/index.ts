@@ -3,7 +3,8 @@
 //  · di notte, dalle 5 (ora di Roma), una volta al giorno: valore della collezione in pokemon_value_history
 //    (carte con i prezzi Cardmarket da TCGdex, come nell'app; sigillati dai negozi collegati, poi valore scritto a mano, poi prezzo pagato)
 //    e avvisi sulle carte (in pokemon_alerts: le manda pokemon-negozi, di notte restano per le 8), al massimo uno per carta a settimana:
-//    📈 salita molto, 📉 crollata (solo carte da almeno 10 €), 🎯 desiderio sotto il prezzo massimo scritto nell'app;
+//    📈 salita molto, 📉 crollata (solo carte da almeno 10 €), 🎯 desiderio sotto il prezzo massimo scritto nell'app,
+//    📗 desiderio di un Pokémon che manca nel Pokédex sceso di prezzo (almeno −15% e −1 € in una settimana);
 //  · la domenica dalle 5: la copia di sicurezza di carte, sigillati e impostazioni in pokemon_backups (si tengono le ultime 8);
 //  · la domenica dalle 20: il riepilogo della settimana su Telegram (carte, Pokémon nuovi, valore, carte salite, offerte dei negozi).
 // Body facoltativo: {"forza": "notte"}, {"forza": "copia"} o {"forza": "domenica"} per provarle subito; {"prova": true} con "forza" → risponde senza salvare né mandare.
@@ -23,6 +24,8 @@ const DEX_TOTAL = 1025;
 const RISE_PCT = 0.3, RISE_EUR = 2;
 // Una carta «crolla» se valeva almeno 10 € e in una settimana perde almeno il 30%.
 const FALL_PCT = 0.3, FALL_MIN = 10;
+// Un desiderio che riempirebbe il Pokédex «scende» se in una settimana perde almeno il 15% e almeno 1 €.
+const DEX_PCT = 0.15, DEX_EUR = 1;
 
 function rome(d = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23", weekday: "short" }).formatToParts(d).map((x) => [x.type, x.value]));
@@ -62,7 +65,8 @@ async function allItems(col: string) {
 const isSealed = (i: any) => i.kind === "sealed";
 const ownedCards = (items: any[]) => items.filter((i) => !i.list && !isSealed(i));
 const ownedSealed = (items: any[]) => items.filter((i) => !i.list && isSealed(i));
-const wishCards = (items: any[]) => items.filter((i) => i.list === "wish" && !isSealed(i) && Number(i.max) > 0);
+const wishAll = (items: any[]) => items.filter((i) => i.list === "wish" && !isSealed(i) && i.card);
+const wishCards = (items: any[]) => wishAll(items).filter((i) => Number(i.max) > 0);
 const priceKey = (i: any) => `${i.card}|${i.variant === "reverse" ? "r" : "n"}`;
 
 // Prezzi Cardmarket da TCGdex, come nell'app: «reverse» usa il prezzo reverse holo, le altre quello della carta.
@@ -110,9 +114,13 @@ const dexOf = (cards: any[]) => new Set(cards.map((i) => Number(i.dex) || 0).fil
 async function night(col: string, day: string, dry: boolean) {
   const items = await allItems(col);
   const cards = ownedCards(items), sealed = ownedSealed(items), wishes = wishCards(items);
-  const all = await cardPrices([...cards, ...wishes]);
+  // Desideri di Pokémon che mancano nel Pokédex: i loro prezzi si salvano con «w:» davanti, per il confronto della settimana dopo.
+  const owned = dexOf(cards);
+  const dexWishes = wishAll(items).filter((i) => Number(i.dex) > 0 && Number(i.dex) <= DEX_TOTAL && !owned.has(Number(i.dex)));
+  const all = await cardPrices([...cards, ...wishes, ...dexWishes]);
   const prices: Record<string, number> = {};
   for (const i of cards) if (all[priceKey(i)]) prices[priceKey(i)] = all[priceKey(i)];
+  for (const i of dexWishes) if (all[priceKey(i)]) prices["w:" + priceKey(i)] = all[priceKey(i)];
   const unitS = await sealedUnits(sealed);
   const valueCards = cards.reduce((s, i) => s + (prices[priceKey(i)] || 0) * (Number(i.qty) || 1), 0);
   const valueSealed = sealed.reduce((s, i) => s + (unitS(i) || 0) * (Number(i.qty) || 1), 0);
@@ -121,7 +129,7 @@ async function night(col: string, day: string, dry: boolean) {
   // Carte salite o crollate: confronto con il valore di una settimana fa (o il giorno più vicino prima, fino a 10 giorni).
   const old = (await db(`pokemon_value_history?select=day,prices&collection_id=eq.${col}&day=lte.${dayMinus(day, 7)}&day=gte.${dayMinus(day, 10)}&order=day.desc&limit=1`))?.[0];
   const week = weekOf(day);
-  const rises: string[] = [], falls: string[] = [], wished: string[] = [];
+  const rises: string[] = [], falls: string[] = [], wished: string[] = [], dexed: string[] = [];
   const label = (i: any) => `${i.name} (${i.setName || i.setId} ${i.n}${i.variant === "reverse" ? ", reverse" : ""})`;
   if (old) {
     const seen = new Set<string>();
@@ -149,8 +157,18 @@ async function night(col: string, day: string, dry: boolean) {
     wished.push(txt);
     if (!dry) await addAlert("wish", `wish:${col}:${i.id}:${week}`, txt);
   }
+  // Pokédex: un desiderio che manca nel Pokédex è sceso di prezzo rispetto a una settimana fa.
+  if (old) {
+    for (const i of dexWishes) {
+      const k = priceKey(i), a = Number(old.prices?.["w:" + k]), b = all[k];
+      if (!(a > 0) || !b || a - b < DEX_EUR || b > a * (1 - DEX_PCT)) continue;
+      const txt = `📗 ${label(i)} manca nel Pokédex (#${i.dex}) ed è scesa del ${Math.round((1 - b / a) * 100)}% in una settimana: ${money(a)} → ${money(b)}\n${cmLink(i.name)}`;
+      dexed.push(txt);
+      if (!dry) await addAlert("dex", `dex:${col}:${i.id}:${week}`, txt);
+    }
+  }
   if (!dry) await db("pokemon_value_history?on_conflict=collection_id,day", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([row]) });
-  return { carte: row.cards, prezzi: Object.keys(prices).length, valore_carte: row.value_cards, valore_sigillati: row.value_sealed, pokedex: row.dex, salite: rises, scese: falls, desideri: wished };
+  return { carte: row.cards, prezzi: Object.keys(prices).length, valore_carte: row.value_cards, valore_sigillati: row.value_sealed, pokedex: row.dex, salite: rises, scese: falls, desideri: wished, pokedex_scese: dexed, desideri_pokedex: dexWishes.length };
 }
 
 // ---------- Domenica mattina: la copia di sicurezza ----------
@@ -204,10 +222,11 @@ async function sunday(col: string, day: string, dry: boolean) {
     }
   }
   // Gli avvisi sulle carte arrivati in settimana.
-  const cardAlerts = (await db(`pokemon_alerts?select=kind,text&kind=in.(rise,fall,wish)&created_at=gte.${encodeURIComponent(new Date(since).toISOString())}&order=id.asc&limit=200`)) || [];
+  const cardAlerts = (await db(`pokemon_alerts?select=kind,text&kind=in.(rise,fall,wish,dex,card)&created_at=gte.${encodeURIComponent(new Date(since).toISOString())}&order=id.asc&limit=200`)) || [];
   if (cardAlerts.length) {
     const n = (k: string) => cardAlerts.filter((a: any) => a.kind === k).length;
-    const parts = [n("rise") && `${n("rise")} salite`, n("fall") && `${n("fall")} scese`, n("wish") && `${n("wish")} desideri sotto il prezzo massimo`].filter(Boolean);
+    const parts = [n("rise") && `${n("rise")} salite`, n("fall") && `${n("fall")} scese`, n("wish") && `${n("wish")} desideri sotto il prezzo massimo`,
+      n("dex") && `${n("dex")} desideri per il Pokédex scesi`, n("card") && `${n("card")} desideri in vendita nei negozi`].filter(Boolean);
     r.push("", `🔔 Avvisi sulle carte in settimana: ${parts.join(", ")}`);
   }
   // Offerte: i cali di prezzo dei sigillati della settimana, ancora validi (prodotto disponibile e allo stesso prezzo).

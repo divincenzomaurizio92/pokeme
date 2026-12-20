@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -2793,8 +2793,8 @@ function openSealed(it) {
    I prodotti Pokémon dei negozi, letti ogni 30 minuti su DR HUB (funzione pokemon-negozi).
    «Avvisami» crea un sigillato nei Desideri con watch {shop, pid, max, back}: gli avvisi arrivano su Telegram.
    I sigillati della collezione si possono collegare ai prodotti: il valore diventa il prezzo più basso tra quelli collegati. */
-const SHOP_NAMES = { pandaroni: 'Pandaroni', korekuta: 'Korekuta', funside: 'Funside', cardgameclub: 'CardGameClub', pokipair: 'PokiPair', imaginedyouth: 'Imagined Youth' };
-const SHOP_LANG = { it: 'ITA', ja: 'JAP', en: 'ENG', zh: 'CIN', ko: 'COR' };
+const SHOP_NAMES = { pandaroni: 'Pandaroni', korekuta: 'Korekuta', funside: 'Funside', cardgameclub: 'CardGameClub', pokipair: 'PokiPair', imaginedyouth: 'Imagined Youth', zaffiro: 'Zaffiro Games', mediaworld: 'MediaWorld' };
+const SHOP_LANG = { it: 'ITA', ja: 'JAP', en: 'ENG', zh: 'CIN', ko: 'COR', de: 'GER', es: 'ESP', fr: 'FRA' };
 const SHOP_KINDS = [['sealed', 'Sigillati'], ['etb', 'ETB'], ['box', 'Box'], ['pack', 'Bustine'], ['blister', 'Blister'], ['tin', 'Tin'], ['premium', 'Premium'], ['case', 'Accessori'], ['', 'Tutto']];
 const SHOP_SEALED = ['box', 'etb', 'pack', 'blister', 'tin', 'premium'];
 let shopProds = null, shopAt = 0, shopLoading = null, shopByKey = new Map(), shopFirst = {};

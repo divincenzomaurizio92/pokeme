@@ -4,6 +4,7 @@
 //  · 🔻 sotto la soglia e ✅ di nuovo disponibile, per i sigillati nei Desideri con «watch» {shop, pid, max, back}:
 //    si guarda lo stesso prodotto in TUTTI i negozi (riconosciuto dal nome, come nell'app: sameProduct);
 //  · 📉 cali di prezzo dei sigillati: salvati senza mandarli, servono al riepilogo della domenica (pokemon-valore);
+//  · 🃏 carte dei Desideri messe in vendita come carte singole (stessa lingua, stesso nome e numero), una volta per prodotto;
 //  · 🆕 novità e preordini di sigillati (italiano, giapponese e lingua non indicata; niente carte singole, accessori, contenitori né gadget).
 // Avvisi solo a Maurizio, con il bot dell'Hub (TELEGRAM_BOT_TOKEN; il numero si legge da budget_telegram_users, senza cambiarlo).
 // Di notte (23–8, ora di Roma) gli avvisi restano in attesa; alle 8 un messaggio unico con la notte e le novità del giorno prima.
@@ -21,7 +22,11 @@ const UA = { "User-Agent": "Mozilla/5.0 (compatible; PokeME/1.0; controllo prezz
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // lang: lingua da usare quando il titolo non la dice (negozi che vendono quasi solo quella).
-type Shop = { id: string; nome: string; base: string; tipo: "shopify" | "woo"; coll?: string; lang?: string };
+// cats: categorie da leggere (Zaffiro: numeri delle categorie dei sigillati).
+// ogni: ogni quanti giri da 30 minuti si legge (per negozi con pagine pesanti).
+// nuovo: in prova, letto solo con {"solo_lettura": true}, mai nei giri normali.
+// Toys Center e JapOn (21/12/2026): rifiutano le richieste dai server di DR HUB (403, protezione anti-robot), quindi non ci sono.
+type Shop = { id: string; nome: string; base: string; tipo: "shopify" | "woo" | "zaffiro" | "mediaworld"; coll?: string; lang?: string; cats?: string[]; ogni?: number; nuovo?: boolean };
 const SHOPS: Shop[] = [
   { id: "pandaroni", nome: "Pandaroni", base: "https://www.pandaroni.com", tipo: "shopify", lang: "it" },
   { id: "korekuta", nome: "Korekuta", base: "https://shop.korekutatcg.com", tipo: "shopify", coll: "pokemon", lang: "ja" },
@@ -29,6 +34,9 @@ const SHOPS: Shop[] = [
   { id: "cardgameclub", nome: "CardGameClub", base: "https://cardgameclub.it", tipo: "shopify", coll: "pokemon", lang: "it" },
   { id: "pokipair", nome: "PokiPair", base: "https://www.pokipair.com", tipo: "woo" },
   { id: "imaginedyouth", nome: "Imagined Youth", base: "https://www.imaginedyouthcollectibles.com", tipo: "woo", lang: "zh" },
+  // Zaffiro: solo le categorie dei sigillati italiani (la categoria Pokémon intera ha 490 pagine di carte singole).
+  { id: "zaffiro", nome: "Zaffiro Games", base: "https://www.zaffirogames.it", tipo: "zaffiro", lang: "it", cats: ["27490273", "27490274", "27490280", "33410765"] },
+  { id: "mediaworld", nome: "MediaWorld", base: "https://www.mediaworld.it", tipo: "mediaworld", lang: "it" },
 ];
 
 type P = { shop: string; pid: string; title: string; url: string; image: string | null; price: number | null; available: boolean; lang: string; kind: string; preorder: boolean };
@@ -40,6 +48,9 @@ function langOf(t: string, def = "?"): string {
   if (/\b(ita|italiano|italiana|italian)\b/i.test(t) || /[(\[]\s*IT\s*[)\]]|\bIT\b/.test(t)) return "it";
   if (/\b(eng|english|inglese)\b/i.test(t)) return "en";
   if (/\bkor(ean)?\b|coreano/i.test(t)) return "ko";
+  if (/\b(ger|german|deutsch|tedesco)\b/i.test(t)) return "de";
+  if (/\b(esp|spanish|spagnolo|español)\b/i.test(t)) return "es";
+  if (/\b(french|francese|français)\b/i.test(t)) return "fr";
   return def;
 }
 // Gadget (LEGO, Funko, peluche, abbigliamento…): mai tra i sigillati, mai negli avvisi di novità.
@@ -51,6 +62,7 @@ const CASE = /\b(acrylic|acrilic[oa]?|plexi(glass)?|box protezione|scatola prote
 function kindOf(t: string): string {
   if (GADGET.test(t)) return "gadget";
   if (CASE.test(t)) return "case";
+  if (/\bbust(?:a|ina)\s+singola\b/i.test(t)) return "pack";   // «Bustina singola» è una busta, non una carta singola
   if (/#\s?\d+|\b(psa|bgs|cgc)\s?\d|\bgraded\b|carta singola|\bsingola\b|\b\d{1,3}\s?\/\s?\d{2,3}\b/i.test(t)) return "single";
   if (/sleeve|bustine protettive|proteggi|\bbinder\b|raccoglitore|portfolio|deck ?box|porta ?mazzo|playmat|tappetino|toploader|\balbum\b|dadi|segnalini|card ?saver|one ?touch|magnetic/i.test(t)) return "accessory";
   if (/elite trainer|\betb\b|allenatore fuoriclasse/i.test(t)) return "etb";
@@ -115,6 +127,73 @@ async function readWoo(s: Shop): Promise<P[]> {
   return list;
 }
 
+// Negozi senza elenco in JSON: si leggono le pagine HTML.
+async function getText(url: string): Promise<{ status: number; text: string }> {
+  const r = await fetch(url, { headers: { ...UA, Accept: "text/html,application/xhtml+xml" } });
+  return { status: r.status, text: r.ok ? await r.text() : "" };
+}
+const euro = (t: string | undefined) => { const n = Number(String(t || "").replace(/[^\d,.]/g, "").replace(/\.(?=\d{3}\b)/g, "").replace(",", ".")); return n > 0 ? n : null; };
+// Zaffiro Games (Storeden): pagine categoria da 48 prodotti, una scheda per «product_wrapper».
+async function readZaffiro(s: Shop): Promise<P[]> {
+  const list: P[] = [];
+  for (const cat of s.cats || []) {
+    let last = 1;
+    for (let page = 1; page <= Math.min(last, 8); page++) {
+      const r = await getText(`${s.base}/shop/category/${cat}?product-page=48&page=${page}`);
+      if (r.status !== 200) throw new Error(`${s.id} ${r.status}`);
+      for (const m of r.text.matchAll(/product-page=48&(?:amp;)?page=(\d+)/g)) last = Math.max(last, Number(m[1]));
+      for (const b of r.text.split('class="product_wrapper').slice(1)) {
+        const x = b.replace(/<!--[\s\S]*?-->/g, "");
+        const href = x.match(/href="(\/product\/(\d+)\/[^"]*)"/);
+        const title = dec(x.match(/class="product_preview_title">([^<]*)</)?.[1] || "").replace(/\uFFFD/g, "–");
+        if (!href || !title) continue;
+        const out = /class="product_preview zg-card zg-card--out"/.test(x);
+        const price = Number(x.match(/data-price="([\d.]+)"/)?.[1]) || euro(x.match(/final_price">([^<]*)</)?.[1]);
+        const tag = x.match(/zg-card-language">([A-Z]+)</)?.[1];
+        const lang = tag === "ITA" ? "it" : tag === "ENG" ? "en" : tag === "JAP" || tag === "JPN" ? "ja" : langOf(title, s.lang);
+        list.push({ shop: s.id, pid: href[2], title, url: s.base + href[1], image: x.match(/<img src="([^"]+)"[^>]*class="imgprev img-main"/)?.[1] || null,
+          price: price || null, available: !out && !!price, lang, kind: kindOf(title), preorder: isPreorder(title) });
+      }
+      if (page < last) await sleep(1500);
+    }
+  }
+  return list;
+}
+// MediaWorld: elenco nel JSON-LD «ItemList» della pagina; la disponibilità nello stato precaricato della pagina.
+// Le offerte del marketplace (venditori esterni, spesso a prezzi gonfiati) si saltano.
+async function readMediaWorld(s: Shop): Promise<P[]> {
+  const list: P[] = [];
+  let last = 1;
+  for (let page = 1; page <= Math.min(last, 10); page++) {
+    const r = await getText(`${s.base}/it/brand/pokemon/carte-da-gioco${page > 1 ? `?page=${page}` : ""}`);
+    if (r.status !== 200) throw new Error(`${s.id} ${r.status}`);
+    const pc = r.text.match(/"paging":\{[^}]*"pageCount":(\d+)/);
+    if (pc) last = Number(pc[1]);
+    let items: any[] = [];
+    for (const m of r.text.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)) {
+      try { const j = JSON.parse(m[1]); if (j["@type"] === "ItemList") items = j.itemListElement || []; } catch { /* altro blocco */ }
+    }
+    if (!items.length && page === 1) throw new Error(`${s.id} elenco non trovato`);
+    for (const it of items) {
+      const p = it.item || {};
+      const url = String(p.url || "");
+      const id = url.match(/-(\d+)\.html/)?.[1];
+      if (!id) continue;
+      const st = r.text.match(new RegExp(`"CofrOnlineStatusFeature:Media:it:${id}":\\{[^}]*\\}`))?.[0] || "";
+      const status = st.match(/"onlineStatus":"([A-Z_]+)"/)?.[1] || "";
+      if (/MP_OFFER/.test(status)) continue;
+      const rel = st.match(/"releaseDate":"([^"]+)"/)?.[1];
+      const title = dec(String(p.name || "")).replace(/^Carte da gioco POK[ÉE]MON\s+/i, "");
+      list.push({ shop: s.id, pid: id, title, url, image: p.image || null, price: Number(p.offers?.price) || null,
+        available: status === "AVAILABLE" && /"isAvailableAndBuyable":true/.test(st), lang: langOf(title, s.lang), kind: kindOf(title),
+        preorder: isPreorder(title) || (!!rel && new Date(rel).getTime() > Date.now()) });
+    }
+    if (page < last) await sleep(1500);
+  }
+  return list;
+}
+const READERS: Record<Shop["tipo"], (s: Shop) => Promise<P[]>> = { shopify: readShopify, woo: readWoo, zaffiro: readZaffiro, mediaworld: readMediaWorld };
+
 // Ora di Roma: ora del giorno e data (AAAA-MM-GG).
 function rome(d = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
@@ -174,6 +253,24 @@ function sameProduct(a: { kind: string; lang: string; title: string }, b: { kind
   return inter === Math.min(A.dist.size, B.dist.size) && inter / Math.max(A.dist.size, B.dist.size) >= 0.5;
 }
 
+const norm = (t: string) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// Carte dei Desideri tra le carte singole disponibili: stessa lingua, tutte le parole del nome e lo stesso numero
+// (#198, oppure 198/165; per le promo il codice, per esempio SWSH151).
+function wishMatcher(i: any) {
+  const words = norm(i.name).split(" ").filter((w) => w.length > 1).map((w) => new RegExp(`\\b${w}\\b`));
+  const n = String(i.n).trim(), code = norm(n).replace(/ /g, "");
+  const numRe = /^\d+$/.test(n) ? new RegExp(`(?:#\\s?0*${Number(n)}\\b|\\b0*${Number(n)}\\s?/\\s?[a-z]*\\d{2,3}\\b)`, "i") : null;
+  return (p: P) => {
+    if (p.kind !== "single" || !p.available || p.lang !== (i.lang || "it")) return false;
+    const t = norm(p.title);
+    return words.every((w) => w.test(t)) && (numRe ? numRe.test(p.title) : t.replace(/ /g, "").includes(code));
+  };
+}
+async function wishSingles(prods: P[]) {
+  const rows = (await db("pokemon_items?select=id,data&deleted=eq.false&data->>list=eq.wish&limit=1000")) || [];
+  const wishes = rows.map((r: any) => ({ id: r.id, ...r.data })).filter((i: any) => i.kind !== "sealed" && i.name && i.n);
+  return wishes.flatMap((i: any) => { const ok = wishMatcher(i); return prods.filter(ok).map((p) => ({ i, p })); });
+}
 async function addAlert(kind: string, key: string, text: string, shop?: string, pid?: string, sent = false) {
   await db("pokemon_alerts?on_conflict=dedupe_key", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
     body: JSON.stringify([{ kind, dedupe_key: key, text, shop: shop || null, pid: pid || null, sent_at: sent ? new Date().toISOString() : null }]) });
@@ -194,15 +291,23 @@ Deno.serve(async (req) => {
   const start = new Date().toISOString();
   const report: Record<string, unknown> = {};
   // 1) Lettura dei negozi, tutti insieme (ognuno con le sue pagine in fila, distanziate).
-  const read = await Promise.all(SHOPS.map(async (s) => {
-    try { const ps = s.tipo === "shopify" ? await readShopify(s) : await readWoo(s); return { s, ps }; }
+  // Nei giri normali: i negozi non in prova, e quelli «ogni N» solo un giro su N. Con solo_lettura: tutti (o quelli in «negozi»).
+  const slot = Math.floor(Date.now() / 18e5);
+  const toRead = b?.solo_lettura ? SHOPS.filter((s) => !Array.isArray(b.negozi) || b.negozi.includes(s.id)) : SHOPS.filter((s) => !s.nuovo && slot % (s.ogni || 1) === 0);
+  const read = await Promise.all(toRead.map(async (s) => {
+    try { const ps = await READERS[s.tipo](s); return { s, ps }; }
     catch (e) { return { s, ps: null as P[] | null, err: String(e).slice(0, 120) }; }
   }));
   if (b?.solo_lettura) {
-    return out({ ok: true, negozi: read.map((x) => ({ negozio: x.s.id, prodotti: x.ps?.length ?? null, errore: (x as any).err || null,
+    // Con «desideri» (un elenco di carte finte {name, n, lang}) si prova il confronto con le carte singole lette.
+    const all = read.flatMap((x) => x.ps || []);
+    const prove = Array.isArray(b.desideri) ? b.desideri.map((i: any) => ({ carta: `${i.name} ${i.n} ${i.lang}`, trovate: all.filter(wishMatcher(i)).map((p) => `${p.shop}: ${p.title}`) })) : undefined;
+    const veri = (await wishSingles(all)).map(({ i, p }) => `${i.name} ${i.n} → ${p.shop}: ${p.title}`);
+    return out({ ok: true, desideri_in_vendita: veri, prove, negozi: read.map((x) => ({ negozio: x.s.id, prodotti: x.ps?.length ?? null, errore: (x as any).err || null,
       lingue: x.ps ? Object.entries(x.ps.reduce((a: any, p) => (a[p.lang] = (a[p.lang] || 0) + 1, a), {})).map(([k, v]) => `${k}:${v}`).join(" ") : null,
+      disponibili: x.ps ? x.ps.filter((p) => p.available).length : null, senza_prezzo: x.ps ? x.ps.filter((p) => p.price === null).length : null,
       tipi: x.ps ? Object.entries(x.ps.reduce((a: any, p) => (a[p.kind] = (a[p.kind] || 0) + 1, a), {})).map(([k, v]) => `${k}:${v}`).join(" ") : null,
-      esempi: x.ps?.slice(0, 3).map((p) => `${p.title} · ${money(p.price)} · ${p.available ? "disp" : "esaurito"} · ${p.lang} ${p.kind}`) })) });
+      esempi: x.ps?.slice(0, Number(b.esempi) || 3).map((p) => `${p.title} · ${money(p.price)} · ${p.available ? "disp" : "esaurito"} · ${p.lang} ${p.kind}`) })) });
   }
 
   // 2) I prodotti sorvegliati: sigillati nei Desideri con «watch».
@@ -284,6 +389,12 @@ Deno.serve(async (req) => {
       if (w.w.back && q.available && ((o && !o.available) || firstSeen))
         await addAlert("back", `back:${w.id}:${q.shop}:${q.pid}:${nowIso.slice(0, 16)}`, `✅ Disponibile da ${nome}${altro}: ${q.title} — ${money(q.price)}\n${q.url}`, q.shop, q.pid);
     }
+  }
+
+  // 2c) Carte dei Desideri in vendita come carte singole.
+  for (const { i, p } of await wishSingles(allNow)) {
+    const nome = SHOPS.find((x) => x.id === p.shop)?.nome || p.shop;
+    await addAlert("card", `card:${i.id}:${p.shop}:${p.pid}`, `🃏 ${i.name} (${i.setName || i.setId} ${i.n}) dei vostri Desideri è in vendita da ${nome}: ${p.title} — ${money(p.price)}\n${p.url}`, p.shop, p.pid);
   }
 
   // 3) Invio: di giorno subito; di notte in attesa; alle 8 il messaggio del mattino.
