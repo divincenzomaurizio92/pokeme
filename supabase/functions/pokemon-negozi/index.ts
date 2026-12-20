@@ -256,8 +256,21 @@ function sameProduct(a: { kind: string; lang: string; title: string }, b: { kind
 const norm = (t: string) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 // Carte dei Desideri tra le carte singole disponibili: stessa lingua, tutte le parole del nome e lo stesso numero
 // (#198, oppure 198/165; per le promo il codice, per esempio SWSH151).
+// Le carte giapponesi hanno il nome in giapponese («サンダーex»): si usa il nome del Pokémon dal numero del Pokédex
+// (elenco dell'app, pokedex.js), più le parole in lettere latine del nome («ex»).
+let dexNames: string[] | null = null;
+async function loadDexNames() {
+  if (dexNames) return dexNames;
+  try {
+    const t = await (await fetch("https://divincenzomaurizio92.github.io/pokeme/pokedex.js")).text();
+    dexNames = JSON.parse(t.match(/DEX_NAMES\s*=\s*(\[[\s\S]*?\])/)?.[1] || "[]");
+  } catch { dexNames = []; }
+  return dexNames!;
+}
 function wishMatcher(i: any) {
-  const words = norm(i.name).split(" ").filter((w) => w.length > 1).map((w) => new RegExp(`\\b${w}\\b`));
+  let name = String(i.name || "");
+  if (/[^\u0000-\u024F\s]/.test(name) && Number(i.dex) > 0 && dexNames?.[Number(i.dex) - 1]) name = `${dexNames[Number(i.dex) - 1]} ${name}`;
+  const words = norm(name).split(" ").filter((w) => w.length > 1).map((w) => new RegExp(`\\b${w}\\b`));
   const n = String(i.n).trim(), code = norm(n).replace(/ /g, "");
   const numRe = /^\d+$/.test(n) ? new RegExp(`(?:#\\s?0*${Number(n)}\\b|\\b0*${Number(n)}\\s?/\\s?[a-z]*\\d{2,3}\\b)`, "i") : null;
   return (p: P) => {
@@ -269,6 +282,7 @@ function wishMatcher(i: any) {
 async function wishSingles(prods: P[]) {
   const rows = (await db("pokemon_items?select=id,data&deleted=eq.false&data->>list=eq.wish&limit=1000")) || [];
   const wishes = rows.map((r: any) => ({ id: r.id, ...r.data })).filter((i: any) => i.kind !== "sealed" && i.name && i.n);
+  if (wishes.some((i: any) => /[^\u0000-\u024F\s]/.test(String(i.name)))) await loadDexNames();
   return wishes.flatMap((i: any) => { const ok = wishMatcher(i); return prods.filter(ok).map((p) => ({ i, p })); });
 }
 async function addAlert(kind: string, key: string, text: string, shop?: string, pid?: string, sent = false) {
@@ -301,6 +315,7 @@ Deno.serve(async (req) => {
   if (b?.solo_lettura) {
     // Con «desideri» (un elenco di carte finte {name, n, lang}) si prova il confronto con le carte singole lette.
     const all = read.flatMap((x) => x.ps || []);
+    await loadDexNames();
     const prove = Array.isArray(b.desideri) ? b.desideri.map((i: any) => ({ carta: `${i.name} ${i.n} ${i.lang}`, trovate: all.filter(wishMatcher(i)).map((p) => `${p.shop}: ${p.title}`) })) : undefined;
     const veri = (await wishSingles(all)).map(({ i, p }) => `${i.name} ${i.n} → ${p.shop}: ${p.title}`);
     return out({ ok: true, desideri_in_vendita: veri, prove, negozi: read.map((x) => ({ negozio: x.s.id, prodotti: x.ps?.length ?? null, errore: (x as any).err || null,
