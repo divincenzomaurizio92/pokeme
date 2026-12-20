@@ -4,8 +4,8 @@
    si sincronizzano con DR HUB (cloud.js). Il catalogo delle carte arriva da TCGdex.
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
-   manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 20;
+   manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
+const APP_VERSION = 21;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -2939,6 +2939,7 @@ function renderMore() {
   $('prices-info').textContent = `Prezzi Cardmarket da TCGdex, aggiornati da soli una volta al giorno. ${n ? `Carte con prezzo: ${numFmt.format(n)}.` : ''} ${at ? 'Ultimo aggiornamento: ' + new Date(at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : ''}`;
   renderBinders();
   $('app-version').textContent = 'PokeME · versione ' + APP_VERSION;
+  renderInstall();
   if (typeof renderCloud === 'function') renderCloud();
 }
 function renamePlace(i) {
@@ -3008,6 +3009,61 @@ async function restoreBackup(file) {
   toast(`Ripristino fatto: ${added} schede aggiunte, ${updated} aggiornate.`);
 }
 
+/* ================= INSTALLA POKEME =================
+   In Altro: i passaggi giusti per il telefono che si ha in mano (iPhone con Safari, Android con Chrome),
+   o la conferma che PokeME è già installata. Su Android, quando Chrome lo permette, basta un tocco. */
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (screen === 'more') renderInstall(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; if (screen === 'more') renderInstall(); });
+function deviceKind() {
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
+  if (/Android/.test(ua)) return 'android';
+  return 'pc';
+}
+const isInstalled = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+function renderInstall() {
+  const box = $('install-box');
+  if (!box) return;
+  const kind = deviceKind();
+  const share = navigator.share ? '<button class="btn ghost wide" id="install-share">Manda il link (per esempio a Elena)</button>' : '<button class="btn ghost wide" id="install-copy">Copia il link</button>';
+  let html;
+  if (isInstalled()) html = '<p class="hint"><b>PokeME è installata su questo telefono.</b> Si apre dall\'icona, anche senza rete: le modifiche fatte senza rete partono da sole quando torna.</p>';
+  else if (kind === 'ios') {
+    const safari = !/CriOS|FxiOS|EdgiOS|GSA\//.test(navigator.userAgent);
+    html = `${safari ? '' : '<p class="hint"><b>Prima apri questa pagina con Safari</b> (copia il link e incollalo in Safari).</p>'}
+      <ol class="steps"><li>Tocca <b>Condividi</b> in basso (il quadrato con la freccia in su).</li>
+      <li>Scorri e tocca <b>«Aggiungi alla schermata Home»</b>, poi <b>Aggiungi</b>.</li>
+      <li>Apri PokeME dalla nuova icona ed entra con la tua email in «Collezione online».</li></ol>
+      <p class="hint">Sull'iPhone la vibrazione non c'è; tutto il resto funziona uguale.</p>`;
+  } else if (kind === 'android') {
+    html = installPrompt
+      ? '<button class="btn primary wide" id="install-now">Installa PokeME</button><p class="hint">Compare tra le app con la sua icona e si apre senza le barre del browser.</p>'
+      : `<ol class="steps"><li>Apri questa pagina con <b>Chrome</b>.</li><li>Tocca il menu <b>⋮</b> in alto a destra.</li>
+        <li>Tocca <b>«Installa app»</b> (o «Aggiungi a schermata Home»), poi conferma.</li></ol>`;
+  } else {
+    html = installPrompt
+      ? '<button class="btn primary wide" id="install-now">Installa PokeME su questo computer</button>'
+      : '<p class="hint">PokeME è pensata per il telefono: apri il link dal telefono e segui i passaggi che compaiono qui.</p>';
+  }
+  box.innerHTML = html + share;
+}
+async function installAction(e) {
+  const t = e.target.closest('button');
+  if (!t) return;
+  const url = location.origin + location.pathname;
+  if (t.id === 'install-now' && installPrompt) {
+    installPrompt.prompt();
+    try { await installPrompt.userChoice; } catch (err) { /* niente */ }
+    installPrompt = null;
+    renderInstall();
+  } else if (t.id === 'install-share') {
+    navigator.share({ title: 'PokeME', text: 'La nostra collezione di carte Pokémon: aprila e installala.', url }).catch(() => {});
+  } else if (t.id === 'install-copy') {
+    try { await navigator.clipboard.writeText(url); toast('Link copiato.'); } catch (err) { toast(url); }
+  }
+}
+
 /* ================= AGGIORNAMENTO AUTOMATICO =================
    version.json dice qual è l'ultima versione pubblicata: se è più nuova e non c'è niente di aperto
    la pagina si ricarica da sola; altrimenti compare un avviso. Le carte stanno nel telefono: ricaricare non le tocca. */
@@ -3038,6 +3094,7 @@ function bind() {
     renderCollection();
   });
   $('col-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
+  $('install-box').addEventListener('click', installAction);
   $('col-recent').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
   $('col-view').addEventListener('click', () => { colView = colView === 'list' ? 'grid' : 'list'; setPref('colView', colView); colLimit = 120; renderCollection(); });
   $('col-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b && b.dataset.k !== colKind) { colKind = b.dataset.k; setPref('colKind', colKind); colLimit = 120; renderCurrent(); } });
@@ -3160,5 +3217,7 @@ async function init() {
   setTimeout(() => { refreshPrices(false); enrichMissing(); }, 2500);
   setTimeout(() => loadShops().then(() => { if (['collection', 'wish', 'shops'].includes(screen)) renderCurrent(); }), 3500);
   checkUpdate();
+  // I file dell'app restano sul telefono: si apre anche senza rete (sw.js).
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn('[PokeME] service worker', e));
 }
 init();

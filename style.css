@@ -416,3 +416,7 @@ img.classic-img { outline: 3px solid #d4a72c; outline-offset: -3px; }
 .dexline .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .dexline .row > span { font-size: 0.8rem; color: var(--muted); }
 .dexline .row b { font-size: 0.95rem; }
+
+/* v21 · Installa PokeME */
+.steps { margin: 4px 0 8px; padding-left: 20px; font-size: 0.9rem; }
+.steps li { margin-bottom: 4px; }
