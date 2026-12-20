@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PokeME">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.webmanifest?v=27">
-<link rel="icon" href="icons/icon.svg?v=27" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon-180.png?v=27">
+<link rel="manifest" href="manifest.webmanifest?v=28">
+<link rel="icon" href="icons/icon.svg?v=28" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=28">
 <link rel="preconnect" href="https://api.tcgdex.net">
 <link rel="preconnect" href="https://assets.tcgdex.net">
-<link rel="stylesheet" href="style.css?v=27">
+<link rel="stylesheet" href="style.css?v=28">
 </head>
 <body>
 <div class="save-warning" id="save-warning" role="alert" hidden>Le ultime modifiche non sono salvate sul telefono. Scarica un backup da Altro.</div>
@@ -26,6 +26,7 @@
       <h1>PokeME</h1>
       <p id="top-sub">Collezione di casa</p>
     </div>
+    <button class="qhelp top-help" id="top-help" aria-label="Aiuto su questa pagina">?</button>
     <span class="sync-dot" id="sync-dot" title="Stato della sincronizzazione"></span>
   </div>
 </header>
@@ -125,48 +126,43 @@
   <!-- ============ ALTRO ============ -->
   <section class="screen" id="screen-more" hidden>
     <div class="panel">
-      <h2>Collezione online</h2>
+      <h2>Collezione online <button class="qhelp" data-help="online" aria-label="Aiuto">?</button></h2>
       <div id="cloud-box"></div>
     </div>
     <div class="panel">
-      <h2>Aperture bustine</h2>
+      <h2>Sbusti <button class="qhelp" data-help="sbusti" aria-label="Aiuto">?</button></h2>
       <div id="open-list"></div>
     </div>
     <div class="panel">
-      <h2>Installa PokeME</h2>
+      <h2>Installa PokeME <button class="qhelp" data-help="install" aria-label="Aiuto">?</button></h2>
       <div id="install-box"></div>
     </div>
     <div class="panel">
-      <h2>Posizioni</h2>
-      <p class="hint">Raccoglitori, scatole e mazzi dove tenete le carte.</p>
+      <h2>Posizioni <button class="qhelp" data-help="places" aria-label="Aiuto">?</button></h2>
       <div id="places-list"></div>
       <button class="btn ghost wide" id="place-add">Aggiungi una posizione</button>
     </div>
     <div class="panel">
-      <h2>Raccoglitori del Pokédex</h2>
-      <p class="hint">Le carte del Pokédex sono in fila per numero: per ogni raccoglitore scrivete da che numero parte.</p>
+      <h2>Raccoglitori del Pokédex <button class="qhelp" data-help="binders" aria-label="Aiuto">?</button></h2>
       <div id="binders-list"></div>
       <button class="btn ghost wide" id="binder-add">Aggiungi un raccoglitore</button>
     </div>
     <div class="panel">
-      <h2>Riconoscimento con la foto</h2>
-      <p class="hint">Claude legge le carte fotografate in Aggiungi → Carte → Foto. Costo a consumo dai crediti di Claude.</p>
+      <h2>Riconoscimento con la foto <button class="qhelp" data-help="scan" aria-label="Aiuto">?</button></h2>
       <p id="scan-stats"></p>
     </div>
     <div class="panel">
-      <h2>Prezzi</h2>
+      <h2>Prezzi <button class="qhelp" data-help="prices" aria-label="Aiuto">?</button></h2>
       <p class="hint" id="prices-info"></p>
       <button class="btn ghost wide" id="prices-now">Aggiorna i prezzi adesso</button>
     </div>
     <div class="panel">
-      <h2>Backup</h2>
-      <p class="hint">Una copia di tutta la collezione, da tenere al sicuro.</p>
+      <h2>Backup <button class="qhelp" data-help="backup" aria-label="Aiuto">?</button></h2>
       <button class="btn ghost wide" id="backup-json">Scarica il backup (JSON)</button>
       <button class="btn ghost wide" id="backup-csv">Scarica per Excel</button>
       <button class="btn ghost wide" id="backup-restore">Ripristina da un backup</button>
       <input type="file" id="backup-file" accept=".json,application/json" hidden>
       <h3 class="sub">Copie della domenica</h3>
-      <p class="hint">Ogni domenica mattina DR HUB salva da solo una copia di tutta la collezione. Si tengono le ultime 8 settimane.</p>
       <div id="cloud-backups"></div>
     </div>
     <p class="hint center" id="app-version"></p>
@@ -183,9 +179,9 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/supabase.min.js?v=27"></script>
-<script src="pokedex.js?v=27"></script>
-<script src="app.js?v=27"></script>
-<script src="cloud.js?v=27"></script>
+<script src="vendor/supabase.min.js?v=28"></script>
+<script src="pokedex.js?v=28"></script>
+<script src="app.js?v=28"></script>
+<script src="cloud.js?v=28"></script>
 </body>
 </html>

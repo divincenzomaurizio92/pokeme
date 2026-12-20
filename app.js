@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -574,7 +574,110 @@ window.addEventListener('popstate', () => {
   const w = popWaiters.shift();
   if (w) w();
 });
-const sheetHead = (title) => `<div class="sheet-head"><h2>${esc(title)}</h2><button class="x-btn" data-close aria-label="Chiudi">×</button></div>`;
+const sheetHead = (title, help) => `<div class="sheet-head"><h2>${esc(title)}</h2>${help ? helpBtn(help) : ''}<button class="x-btn" data-close aria-label="Chiudi">×</button></div>`;
+/* ================= AIUTO «?» =================
+   Le spiegazioni non stanno più sulle pagine: si aprono toccando il «?» (in alto per la pagina, accanto ai titoli
+   per i riquadri e le schede). */
+const HELP = {
+  collection: ['Collezione', `<ul>
+    <li><b>Carte e Sigillati</b>: le due parti della collezione. <b>Desideri</b> e <b>Scambi</b> sono le liste accanto.</li>
+    <li>Tocca il <b>valore</b> in alto per l'andamento nel tempo, la riga del <b>Pokédex</b> per aprirlo.</li>
+    <li>La lente cerca per nome, numero o espansione. <b>Filtri</b> per lingua, rarità, posizione, doppioni e ordine.</li>
+    <li>Il pulsante accanto alla ricerca passa dalla griglia all'elenco.</li>
+    <li>Tocca una carta per la sua scheda: condizione, variante, posizione, prezzo pagato, note.</li></ul>`],
+  wish: ['Desideri', `<ul>
+    <li><b>Carte</b>: da Espansioni, o dalla ricerca in Aggiungi, toccate una carta e scegliete «Nei desideri».</li>
+    <li><b>Sigillati</b>: in Negozi toccate un prodotto e scegliete «Avvisami».</li>
+    <li>Nella scheda di una carta scrivete il <b>prezzo massimo</b>: quando il prezzo Cardmarket ci scende sotto arriva un messaggio su Telegram alle 8, al massimo uno a settimana.</li>
+    <li>«L'ho preso» la sposta nella collezione.</li></ul>`],
+  trade: ['Scambi', `<ul>
+    <li>Nella scheda di una carta attivate <b>«Da scambiare»</b>. I doppioni li trovate in Collezione → Filtri.</li>
+    <li><b>«Manda l'elenco degli scambi»</b> prepara un messaggio con nome, numero, condizione e valore, da mandare su WhatsApp o Telegram.</li></ul>`],
+  dex: ['Pokédex', `<ul>
+    <li>Tutti i 1025 Pokémon in ordine. Quelli in grigio non li avete ancora.</li>
+    <li>Toccate un Pokémon per scegliere la carta che lo rappresenta: è quella che va nel raccoglitore. Sotto ci sono le altre versioni che avete.</li>
+    <li>Il raccoglitore in cui sta ogni numero si imposta in Altro → Raccoglitori del Pokédex.</li></ul>`],
+  sets: ['Espansioni', `<ul>
+    <li>Quante carte avete di ogni espansione, sul numero stampato (le segrete e speciali sono a parte).</li>
+    <li>Toccate un'espansione per vederne le carte: quelle mancanti si aggiungono o vanno nei desideri.</li>
+    <li>Il «+» in alto apre le espansioni in inglese e giapponese.</li></ul>`],
+  set: ['Per espansione', `<ul>
+    <li>Scegliete l'espansione dal simbolo, poi scrivete il <b>numero</b> stampato in basso sulla carta (25 oppure 025/165) e Invio.</li>
+    <li>Non sapete l'espansione? Scrivete il numero con il totale (025/165), il codice delle promo (SWSH151) o il nome del Pokémon.</li>
+    <li>Se lo stesso numero esiste in più espansioni, toccate quella con il simbolo uguale alla vostra carta.</li>
+    <li>«Aggiungi» usa la lingua, la condizione e la posizione scelte in alto.</li></ul>`],
+  bulk: ['Rinfusa', `<ul>
+    <li>Per carte mischiate di espansioni diverse. Scrivete quello che leggete in basso sulla carta e Invio:
+      <b>MEW 25</b> (codice e numero, dal 2023), <b>25/165</b> (numero e totale), <b>SWSH151</b> (promo) o il nome.</li>
+    <li>Toccate un simbolo in alto per <b>fissare l'espansione</b>: poi basta il numero.</li>
+    <li><b>R</b>: la prossima carta è Reverse.</li>
+    <li>Le carte entrano in un <b>lotto</b>: con «Fine lotto» le rivedete per espansione e togliete quelle sbagliate.</li>
+    <li><b>Sbusto</b>: prima di inserire le carte uscite da buste, ETB o box. Si sceglie l'espansione (poi basta il numero) e il prezzo, e alla fine vedete se ci avete guadagnato.</li></ul>`],
+  photo: ['Foto · carte libere', `<ul>
+    <li>Mettete la carta dentro il riquadro, con il <b>bordo in basso ben leggibile</b> (numero e simbolo), e toccate il pulsante rosso o l'inquadratura.</li>
+    <li>Le carte tagliate dal bordo non vengono lette. Potete scattare di nuovo mentre legge.</li>
+    <li><b>Auto</b> scatta da solo quando la carta è ferma. <b>R</b>: le carte della prossima foto sono Reverse.</li>
+    <li>Con uno <b>Sbusto</b> o un'espansione fissata, le carte di quell'espansione si riconoscono meglio.</li>
+    <li>Ogni foto costa qualche centesimo dai crediti di Claude: il totale è in Altro.</li></ul>`],
+  album: ['Foto · pagina album 3×3', `<ul>
+    <li>Fate combaciare le 9 tasche della pagina con i 9 riquadri e toccate il pulsante rosso.</li>
+    <li>Telefono parallelo alla pagina, niente riflessi.</li>
+    <li>Da «Dalla galleria» la pagina deve riempire tutta la foto.</li>
+    <li>Le carte già entrate nel lotto non rientrano: spesso sono la riga sopra o sotto vista in due foto.</li></ul>`],
+  sealed: ['Sigillati', `<ul>
+    <li>Solo i prodotti che restano chiusi. Quelli da aprire si inseriscono con lo <b>Sbusto</b>, in Carte.</li>
+    <li>Accanto a quantità ci sono data e prezzo pagato; il «+» apre negozio, posizione e note.</li>
+    <li>Il sigillato si collega da solo ai prodotti uguali dei negozi: il valore diventa il prezzo più basso, e la scheda mostra se costa più o meno di quanto l'avete pagato.</li></ul>`],
+  shops: ['Negozi', `<ul>
+    <li>I prodotti dei negozi controllati da DR HUB ogni 30 minuti.</li>
+    <li><b>Avvisami</b>: messaggio su Telegram quando torna disponibile o scende sotto la vostra soglia, in qualsiasi negozio.</li>
+    <li><b>Non mi interessa</b>: il prodotto sparisce dall'elenco e non manda più avvisi.</li>
+    <li>Di notte (23–8) gli avvisi aspettano il messaggio delle 8.</li></ul>`],
+  more: ['Altro', '<p>Impostazioni e strumenti: collezione online, sbusti, installazione, posizioni, raccoglitori, foto, prezzi e backup. Ogni riquadro ha il suo «?».</p>'],
+  online: ['Collezione online', '<p>La collezione è su DR HUB e la vedete uguale su tutti i telefoni che hanno fatto l\'accesso. Le modifiche fatte senza rete partono da sole quando torna.</p>'],
+  sbusti: ['Sbusti', '<p>Ogni sbusto salvato: cosa avete aperto, quanto l\'avete pagato e quanto valgono oggi le carte uscite. Si inizia in Aggiungi → Carte → Rinfusa o Foto, con «Sbusto».</p>'],
+  install: ['Installa PokeME', '<p>Così PokeME si apre dall\'icona come un\'app, anche senza rete. Il pulsante «Manda il link» serve per installarla su un altro telefono.</p>'],
+  places: ['Posizioni', '<p>Raccoglitori, scatole e mazzi dove tenete le carte, per esempio «Raccoglitore blu» o «Mazzo di Tommaso». Nella scheda di ogni carta si sceglie dove sta.</p>'],
+  binders: ['Raccoglitori del Pokédex', '<p>Le carte del Pokédex sono in fila per numero: per ogni raccoglitore scrivete da che numero parte. Nella scheda di un Pokémon vedete in quale raccoglitore cercarlo.</p>'],
+  scan: ['Riconoscimento con la foto', '<p>Claude legge le carte fotografate in Aggiungi → Carte → Foto. Il costo è a consumo dai crediti di Claude: qui c\'è il totale.</p>'],
+  prices: ['Prezzi', '<p>Prezzi Cardmarket da TCGdex: è la media di mercato della carta, aggiornata da sola una volta al giorno. Il reverse ha il suo prezzo.</p>'],
+  backup: ['Backup', `<ul>
+    <li><b>Scarica il backup</b>: un file con tutta la collezione, da tenere al sicuro. <b>Per Excel</b>: un elenco da aprire con Excel.</li>
+    <li><b>Copie della domenica</b>: ogni domenica mattina DR HUB salva da solo una copia; si tengono le ultime 8 settimane.</li>
+    <li><b>Ripristina</b> rimette le schede cancellate dopo quel giorno e non tocca quelle aggiunte o cambiate dopo.</li></ul>`],
+  card: ['La scheda della carta', `<ul>
+    <li>Muovete il dito sulla carta per farla inclinare; toccatela per ingrandirla.</li>
+    <li>Il prezzo è quello di Cardmarket del giorno, a copia.</li>
+    <li>Nei desideri: il <b>prezzo massimo</b> fa arrivare il messaggio su Telegram quando il prezzo ci scende sotto.</li></ul>`],
+  sbusto: ['Sbusto', `<ul>
+    <li>Per le carte uscite da buste, blister, ETB o box.</li>
+    <li>Scegliete l'<b>espansione</b>: resta fissata e per ogni carta basta il numero. Per una carta di un'altra espansione toccate «Togli» accanto all'espansione fissata.</li>
+    <li>Il nome si compila da solo con tipo ed espansione.</li>
+    <li>Durante lo sbusto la barra nera mostra quanto avete pagato e quanto vale quello che è uscito. Con «Nuovo lotto» si salva in Altro → Sbusti.</li></ul>`],
+  endlot: ['Fine lotto', '<p>Le carte entrate, divise per espansione. Toccate un\'espansione per vederne le carte; con «Togli» levate quella sbagliata. «Nuovo lotto» svuota l\'elenco: le carte restano in collezione.</p>'],
+  link: ['Collega ai negozi', '<p>Toccate il prodotto uguale al vostro (ritoccatelo per scollegarlo). Il valore del sigillato diventa il prezzo più basso tra i prodotti collegati, contando prima quelli disponibili.</p>'],
+  watch: ['Avvisami', '<p>Gli avvisi arrivano su Telegram a Maurizio: quando il prodotto torna disponibile o scende sotto la soglia, anche in un altro negozio. Di notte (23–8) aspettano il messaggio delle 8.</p>'],
+  value: ['Andamento del valore', '<p>Ogni notte DR HUB salva il valore della collezione con i prezzi Cardmarket del giorno. Se una carta sale o scende molto in una settimana arriva un messaggio su Telegram.</p>'],
+  pick: ['Aggiungi la carta', '<p>«Aggiungi» la mette in collezione con la lingua, la condizione e la posizione scelte in Aggiungi. «Nei desideri» la mette nella lista dei desideri.</p>'],
+};
+const helpBtn = (k) => `<button class="qhelp" data-help="${k}" aria-label="Aiuto">?</button>`;
+function helpKeyNow() {
+  if (screen === 'add') return addKind === 'sealed' ? 'sealed' : cardMode === 'photo' ? (cam.mode === 'album' ? 'album' : 'photo') : cardMode === 'bulk' ? 'bulk' : 'set';
+  if (screen === 'wish') return wishTab === 'trade' ? 'trade' : 'wish';
+  return HELP[screen] ? screen : 'collection';
+}
+function openHelp(k) {
+  const h = HELP[k];
+  if (!h) return;
+  openLayer(`<div class="sheet-head"><h2>${esc(h[0])}</h2><button class="x-btn" data-close aria-label="Chiudi">×</button></div><div class="help-body">${h[1]}</div>`, { small: true });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-help],#top-help');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  openHelp(b.id === 'top-help' ? helpKeyNow() : b.dataset.help);
+}, true);
+
 
 /* ================= POSIZIONI ================= */
 function placeOptions(value) {
@@ -591,7 +694,6 @@ function askNewPlace() {
     const L = openLayer(`${sheetHead('Nuova posizione')}
       <div class="chips" id="np-kinds">${PLACE_KINDS.map((k, i) => `<button class="chip${i ? '' : ' on'}" data-k="${k}">${k}</button>`).join('')}</div>
       <div class="field"><label for="np-name">Nome</label><input id="np-name" type="text" value="${esc(suggest(kind))}" autocomplete="off"></div>
-      <p class="hint">Per esempio «Raccoglitore blu», «Scatola scarpe», «Mazzo di Tommaso».</p>
       <div class="sheet-actions"><button class="btn primary" id="np-ok">Salva</button></div>`, { onClose: () => resolve(result) });
     const name = L.sheet.querySelector('#np-name');
     L.sheet.querySelector('#np-kinds').addEventListener('click', (e) => {
@@ -753,12 +855,12 @@ function renderCollection() {
   const q = $('col-q').value.trim();
   if (!total) {
     empty.hidden = false;
-    empty.innerHTML = '<b>Nessuna carta, per ora</b>Tocca «Aggiungi» in basso e cattura la prima.';
+    empty.innerHTML = '<b>Nessuna carta, per ora</b>';
   } else if (!list.length) {
     empty.hidden = false;
     empty.innerHTML = q
       ? `<b>Non ce l'avete</b>Nessuna carta della collezione corrisponde a «${esc(q)}».<br><br><button class="btn primary" id="col-to-add">Cercala nel catalogo</button>`
-      : '<b>Nessuna carta con questi filtri</b>Togli un filtro qui sopra per vederne di più.';
+      : '<b>Nessuna carta con questi filtri</b>';
     const b = $('col-to-add');
     if (b) b.onclick = () => { $('add-q').value = q; add.set = null; showScreen('add'); runAddSearch(); };
   } else empty.hidden = true;
@@ -839,10 +941,9 @@ function openItem(id) {
     const avail = detail && detail.variants;
     const vKeys = Object.keys(VARIANTS).filter((k) => !avail || avail[k] || it.variant === k);
     const isJa = it.lang === 'ja';
-    L.sheet.innerHTML = `${sheetHead(it.name)}
+    L.sheet.innerHTML = `${sheetHead(it.name, 'card')}
       <div class="big-card">
         <div class="tilt">${imgTag(it.img, 'cimg', 'high', it.name)}<i class="glare" aria-hidden="true"></i></div>
-        ${it.img ? '<p class="hint center tilt-hint">Muovi il dito sulla carta · toccala per ingrandirla</p>' : ''}
         <div class="big-info">
           <div class="t">
             <b>${esc(it.name)}</b>
@@ -913,8 +1014,7 @@ function wishMark(it) {
   return `<span>${u != null ? money(u) : '?'} <i class="maxmark${u != null && u <= it.max ? ' ok">sotto il max' : `">max ${money(it.max)}`}</i></span>`;
 }
 function maxHint(it, unit) {
-  if (!it.max) return 'Scrivete quanto siete disposti a spendere: quando il prezzo Cardmarket ci scende sotto, arriva l\'avviso su Telegram.';
-  if (unit == null) return 'Vi avviso su Telegram quando il prezzo Cardmarket scende sotto questa cifra.';
+  if (!it.max || unit == null) return '';
   return unit <= it.max ? `<b class="ok">Oggi costa ${money(unit)}: è già sotto il massimo.</b>` : `Oggi costa ${money(unit)}: mancano ${money(unit - it.max)} per arrivare al massimo.`;
 }
 async function removeItem(it, ask) {
@@ -968,7 +1068,7 @@ async function renderSets() {
       <span class="pic">${pic}</span>
       <span class="t"><b>${esc(setsLang === 'en' ? s.nameEn || s.name : s.name)}</b><span>${p.base} su ${s.official || '?'}${full ? ' · completa' : ''}${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</span><div class="bar"><i style="width:${Math.max(pct, p.base ? 1 : 0)}%"></i></div></span>
       <span class="r">${full ? 'Completa' : pct + '%'}</span></button>`;
-  }).join('') : `<p class="empty"><b>Nessuna espansione, per ora</b>${setsLang === 'it' ? 'Le espansioni compaiono qui quando aggiungete le carte.' : `Qui compaiono le espansioni in cui avete carte in ${setsLang === 'en' ? 'inglese' : 'giapponese'}.`}</p>`)
+  }).join('') : '<p class="empty"><b>Nessuna espansione, per ora</b></p>')
     + '<button class="btn ghost wide" id="sets-all">Sfoglia tutte le espansioni</button>';
 }
 /* Elenco di tutte le espansioni, divise per serie, dalla più recente. Serve per sfogliare e per scegliere. */
@@ -1054,9 +1154,8 @@ function openMissing(group, setId, card) {
   const lang = group === 'ja' ? 'ja' : (add.lang === 'ja' ? 'it' : add.lang);
   const info = setInfo(setId) || {};
   const wished = state.items.find((i) => i.list === 'wish' && i.card === card.id);
-  const L = openLayer(`${sheetHead(card.name)}
+  const L = openLayer(`${sheetHead(card.name, 'pick')}
     <div class="big-card">${imgTag(card.img, 'cimg', 'high', card.name)}<div class="t"><b>${esc(card.name)}</b><div class="m">${esc(info.name || setId)} · ${esc(card.n)}${info.official ? '/' + info.official : ''}</div><div class="m">Valore: <span class="price" id="mi-price">…</span></div></div></div>
-    <p class="hint">«Aggiungi» la mette in collezione in ${esc(LANGS[lang])}, ${esc(add.cond)}${add.place ? ', ' + esc(add.place) : ''} (le scelte della raffica).</p>
     <div class="sheet-actions"><button class="btn primary" data-a="have">Aggiungi</button><button class="btn ghost" data-a="wish">${wished ? 'Già nei desideri' : 'Nei desideri'}</button></div>`);
   cardDetail(lang, card.id).then((dt) => {
     const p = prices[card.id];
@@ -1163,7 +1262,7 @@ function updatePreview() {
   if (!add.cards) return;
   if (!raw) {
     add.cur = null;
-    box.innerHTML = `<p class="hint">Scrivi il numero stampato in basso sulla carta (per esempio 25 oppure 025/165) e premi Invio.</p>`;
+    box.innerHTML = '';
     return;
   }
   const n = normNum(raw);
@@ -1255,7 +1354,6 @@ async function runAddSearch() {
   if (!q) {
     const recent = pref('recentSets', []).filter((r) => r.g === group && ix.byId.has(r.id)).map((r) => ix.byId.get(r.id));
     box.innerHTML = `${recent.length ? `<div class="group-h">Usate di recente</div><div class="list">${recent.map(setRowHtml).join('')}</div>` : ''}
-      <p class="hint" style="margin-top:12px">Non sai il nome? Scrivi il numero con il totale come è stampato sulla carta (per esempio 025/165), il codice delle promo (per esempio SWSH151), il nome del Pokémon, oppure riconosci il simbolo qui sotto.</p>
       <div class="list">${allSetsHtml(group, '')}</div>`;
     return;
   }
@@ -1320,8 +1418,7 @@ async function runAddSearch() {
 /* Carte trovate dal numero: immagine, nome, espansione e il suo simbolo, da confrontare con la carta in mano. */
 function pickTilesHtml(found) {
   return `<p class="hint">${found.length > 1 ? 'Lo stesso numero esiste in più espansioni: tocca quella con il simbolo uguale alla tua carta.' : 'Tocca la carta se è uguale alla tua:'}</p>
-    <div class="grid">${found.map(({ c, s }) => `<button class="tile" data-pick="${esc(s.id)}" data-num="${esc(c.n)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span class="setline">${s.symbol ? `<img class="sym-mini" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}${esc(s.name)}</span><span>${esc(c.n)}${s.official ? '/' + s.official : ''}</span></div></button>`).join('')}</div>
-    <p class="hint" style="margin-top:12px">Non è nessuna di queste? Cancella e scrivi il nome del Pokémon, oppure scegli l'espansione dal simbolo.</p>`;
+    <div class="grid">${found.map(({ c, s }) => `<button class="tile" data-pick="${esc(s.id)}" data-num="${esc(c.n)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span class="setline">${s.symbol ? `<img class="sym-mini" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}${esc(s.name)}</span><span>${esc(c.n)}${s.official ? '/' + s.official : ''}</span></div></button>`).join('')}</div>`;
 }
 function setRowHtml(s) {
   return `<button class="lrow" data-pick="${esc(s.id)}">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${esc(s.serieName)} · ${s.official} carte</span></span></button>`;
@@ -1354,8 +1451,8 @@ function renderWish() {
   const empty = $('wish-empty');
   empty.hidden = list.length > 0;
   empty.innerHTML = wishTab === 'wish'
-    ? '<b>Nessun desiderio, per ora</b>Carte: da Espansioni toccate una carta mancante e scegliete «Nei desideri». Sigillati: in Negozi toccate un prodotto e scegliete «Avvisami».'
-    : '<b>Niente da scambiare, per ora</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
+    ? '<b>Nessun desiderio, per ora</b>'
+    : '<b>Niente da scambiare, per ora</b>';
 }
 
 /* Scambi: un messaggio con l'elenco delle carte da scambiare, da incollare su WhatsApp o Telegram. */
@@ -1433,10 +1530,10 @@ function renderBulk() {
   const strip = bulkRecentSets();
   $('bz-strip').innerHTML = strip.length ? strip.map((s) => `<button class="sym-btn${rz.fixSet === s.id ? ' on' : ''}" data-fix="${esc(s.id)}" title="${esc(s.name)}">${s.symbol ? `<img src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}<span>${esc(s.name)}</span></button>`).join('') : '';
   const fs = rz.fixSet && setInfo(rz.fixSet);
-  $('bz-fix').innerHTML = fs ? `<div class="fixline">Espansione fissata: <b>${esc(fs.name)}</b> — scrivi solo il numero <button class="btn ghost small" id="bz-unfix">Togli</button></div>` : '';
+  $('bz-fix').innerHTML = fs ? `<div class="fixline">Fissata: <b>${esc(fs.name)}</b> <button class="btn ghost small" id="bz-unfix">Togli</button></div>` : '';
   $('bz-rev').classList.toggle('on', rz.rev);
   const tot = rz.session.reduce((s, e) => s + 1, 0);
-  $('bz-sess').innerHTML = openBarHtml() + (tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="bz-end">Fine lotto</button></div></div>` : '<p class="hint">Scrivi quello che leggi in basso sulla carta: il codice e il numero (MEW 25) sulle carte dal 2023, altrimenti numero e totale (25/165). Poi Invio.</p>');
+  $('bz-sess').innerHTML = openBarHtml() + (tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="bz-end">Fine lotto</button></div></div>` : '');
 }
 function bulkMsg(html) { $('bz-res').innerHTML = html; }
 function bulkCandidatesHtml(found) {
@@ -1619,6 +1716,8 @@ function bulkUndo() {
    si salva in Altro → Aperture bustine, condivisa con la collezione. */
 const OPEN_KINDS = ['Bustina', 'Blister', 'ETB', 'Box', 'Collezione'];
 rz.open = pref('bulkOpen', null);
+// Lo sbusto ha la sua espansione: resta fissata anche riaprendo l'app.
+if (rz.open && rz.open.setId) rz.fixSet = rz.open.setId;
 const saveOpen = () => setPref('bulkOpen', rz.open);
 function cardUnit(c) { const v = unitValue(c); return v == null ? 0 : v; }
 function sessionValue() {
@@ -1627,39 +1726,55 @@ function sessionValue() {
   return { v, miss };
 }
 function openBarHtml() {
-  if (!rz.open) return '<button class="btn ghost small open-new" data-op="new">+ È un\'apertura di bustine?</button>';
+  if (!rz.open) return '<button class="btn ghost small open-new" data-op="new">+ Sbusto</button>';
   const { v, miss } = sessionValue(), paid = rz.open.paid;
   const d = paid != null ? v - paid : null;
-  return `<div class="openbar"><div class="t"><b>Apertura: ${esc(rz.open.name)}</b><span>${paid != null ? `pagato ${money(paid)} · ` : ''}uscito ${money(v)}${miss ? ` (${miss} senza prezzo)` : ''}${d != null ? ` · <i class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '−'}${money(Math.abs(d))}</i>` : ''}</span></div><button class="btn ghost small" data-op="edit">Modifica</button></div>`;
+  return `<div class="openbar"><div class="t"><b>Sbusto: ${esc(rz.open.name)}</b><span>${paid != null ? `pagato ${money(paid)} · ` : ''}uscito ${money(v)}${miss ? ` (${miss} senza prezzo)` : ''}${d != null ? ` · <i class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '−'}${money(Math.abs(d))}</i>` : ''}</span></div><button class="btn ghost small" data-op="edit">Modifica</button></div>`;
 }
 function openOpeningForm() {
-  const o = rz.open || { name: '', paid: null, date: localDate() };
-  const L = openLayer(`${sheetHead('Apertura di bustine')}
-    <p class="hint">Scrivi cosa avete aperto e quanto l'avete pagato. Poi inserite le carte uscite come sempre: alla fine vedete quanto valgono.</p>
-    <div class="field"><label>Tipo</label><div class="chips">${OPEN_KINDS.map((k) => `<button class="chip" data-ok="${k}">${k}</button>`).join('')}</div></div>
-    <div class="field"><label for="op-name">Cosa avete aperto</label><input id="op-name" type="text" value="${esc(o.name)}" placeholder="Es. ETB Buio Pesto"></div>
+  const o = rz.open || { name: '', paid: null, date: localDate(), setId: rz.fixSet || null };
+  let kind = OPEN_KINDS.find((k) => (o.name || '').startsWith(k + ' ')) || '', setId = o.setId || null;
+  const autoName = () => [kind, setId ? (setInfo(setId) || {}).name || '' : ''].filter(Boolean).join(' ');
+  let lastAuto = o.name && o.name === autoName() ? o.name : '';
+  const setsHtml = () => {
+    const ix = idx.x, recent = bulkRecentSets();
+    if (setId && ix && ix.byId.has(setId) && !recent.some((r) => r.id === setId)) recent.unshift(ix.byId.get(setId));
+    const all = ix ? [...ix.byId.values()].sort((a, b) => b.order - a.order) : [];
+    return `${recent.length ? `<div class="sym-strip op-strip">${recent.map((r) => `<button class="sym-btn${r.id === setId ? ' on' : ''}" data-oset="${esc(r.id)}">${r.symbol ? `<img src="${esc(asset(r.symbol))}" alt="" data-fb="1">` : ''}<span>${esc(r.name)}</span></button>`).join('')}</div>` : ''}
+      <select id="op-set"><option value="">${all.length ? 'Varie, o un\'altra…' : 'Carico le espansioni…'}</option>${all.map((x) => `<option value="${esc(x.id)}"${x.id === setId ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
+  };
+  const L = openLayer(`${sheetHead('Sbusto', 'sbusto')}
+    <div class="field"><label>Tipo</label><div class="chips" id="op-kinds">${OPEN_KINDS.map((k) => `<button class="chip${k === kind ? ' on' : ''}" data-ok="${k}">${k}</button>`).join('')}</div></div>
+    <div class="field"><label>Espansione</label><div id="op-sets">${setsHtml()}</div></div>
+    <div class="field"><label for="op-name">Nome</label><input id="op-name" type="text" value="${esc(o.name)}" placeholder="Es. ETB Evoluzioni Prismatiche"></div>
     <div class="row2">
       <div class="field"><label for="op-paid">Prezzo (€)</label><input id="op-paid" type="text" inputmode="decimal" value="${esc(moneyInput(o.paid))}" placeholder="Es. 49,90"></div>
       <div class="field"><label for="op-date">Data</label><input id="op-date" type="date" value="${esc(o.date || localDate())}"></div>
     </div>
-    <div class="sheet-actions">${rz.open ? '<button class="btn danger" id="op-off">Non è un\'apertura</button>' : ''}<button class="btn primary" id="op-save">${rz.open ? 'Salva' : 'Inizia'}</button></div>`);
+    <div class="sheet-actions">${rz.open ? '<button class="btn danger" id="op-off">Non è uno sbusto</button>' : ''}<button class="btn primary" id="op-save">${rz.open ? 'Salva' : 'Inizia'}</button></div>`);
   const nameIn = L.sheet.querySelector('#op-name');
+  const refreshName = () => { const v = nameIn.value.trim(); if (!v || v === lastAuto) { lastAuto = autoName(); nameIn.value = lastAuto; } };
+  const drawSets = () => { L.sheet.querySelector('#op-sets').innerHTML = setsHtml(); };
+  if (!idx.x) loadIndex('x').then(() => { if (L.sheet.isConnected) drawSets(); }).catch(() => {});
+  L.sheet.addEventListener('change', (e) => { if (e.target.id === 'op-set') { setId = e.target.value || null; drawSets(); refreshName(); } });
   L.sheet.addEventListener('click', async (e) => {
     const k = e.target.closest('[data-ok]');
-    if (k) { const v = nameIn.value.trim(); const rest = OPEN_KINDS.some((x) => v.startsWith(x)) ? v.replace(/^\S+\s*/, '') : v; nameIn.value = k.dataset.ok + ' ' + rest; nameIn.focus(); return; }
-    if (e.target.id === 'op-off') { rz.open = null; saveOpen(); await closeLayer(); renderAdd(); return; }
+    if (k) { kind = kind === k.dataset.ok ? '' : k.dataset.ok; L.sheet.querySelectorAll('[data-ok]').forEach((b) => b.classList.toggle('on', b.dataset.ok === kind)); refreshName(); return; }
+    const so = e.target.closest('[data-oset]');
+    if (so) { setId = setId === so.dataset.oset ? null : so.dataset.oset; drawSets(); refreshName(); return; }
+    if (e.target.id === 'op-off') { rz.open = null; rz.fixSet = null; saveOpen(); await closeLayer(); renderAdd(); return; }
     if (e.target.id !== 'op-save') return;
-    const name = nameIn.value.trim();
-    if (!name) return toast('Scrivi cosa avete aperto, per esempio «ETB Buio Pesto».');
+    const name = nameIn.value.trim() || autoName();
+    if (!name) return toast('Scegli il tipo e l\'espansione, oppure scrivi un nome.');
     const paid = parseMoney(L.sheet.querySelector('#op-paid').value);
     if (Number.isNaN(paid)) return toast('Scrivi un prezzo, per esempio 49,90.');
-    rz.open = { id: (rz.open && rz.open.id) || uid(), name, paid, date: L.sheet.querySelector('#op-date').value || localDate() };
+    rz.open = { id: (rz.open && rz.open.id) || uid(), name, paid, date: L.sheet.querySelector('#op-date').value || localDate(), setId };
+    rz.fixSet = setId;
     saveOpen();
     await closeLayer();
     renderAdd();
-    toast('Apertura iniziata: inserisci le carte uscite.');
+    toast(setId ? `Sbusto iniziato: scrivi solo il numero delle carte di ${(setInfo(setId) || {}).name || 'questa espansione'}.` : 'Sbusto iniziato: inserisci le carte uscite.');
   });
-  setTimeout(() => nameIn.focus(), 60);
 }
 /* Salva l'apertura in corso con le carte del lotto (una voce per copia). */
 function storeOpening() {
@@ -1681,7 +1796,7 @@ function renderOpenings() {
   box.innerHTML = list.length ? `<div class="list">${list.map((o) => {
     const v = openingValue(o), d = o.paid != null ? v - o.paid : null;
     return `<button class="lrow" data-open="${esc(o.id)}"><span class="t"><b>${esc(o.name)}</b><span>${dateIt(o.date)} · ${o.cards.length} ${o.cards.length === 1 ? 'carta' : 'carte'}${o.paid != null ? ' · pagato ' + money(o.paid) : ''}</span></span><span class="r">${money(v)}${d != null ? `<small class="${d >= 0 ? 'ok' : 'ko'}">${d >= 0 ? '+' : '−'}${money(Math.abs(d))}</small>` : ''}</span></button>`;
-  }).join('')}</div>` : '<p class="hint">Nessuna apertura ancora. In Aggiungi → Carte, con Rinfusa o Foto, tocca «È un\'apertura di bustine?» prima di inserire le carte uscite.</p>';
+  }).join('')}</div>` : '<p class="hint">Nessuno sbusto ancora.</p>';
 }
 function openOpening(id) {
   const o = state.openings[id];
@@ -1691,14 +1806,14 @@ function openOpening(id) {
     <div class="pv ${d == null ? '' : d >= 0 ? 'cheaper' : 'dearer'}">
       <div class="pv-row"><span>Pagato</span><b>${o.paid != null ? money(o.paid) : '—'}</b></div>
       <div class="pv-row"><span>Valore delle carte uscite, oggi</span><b>${money(v)}</b></div>
-      ${o.valueAtOpen != null ? `<div class="pv-row"><span>Il giorno dell'apertura</span><b>${money(o.valueAtOpen)}</b></div>` : ''}
+      ${o.valueAtOpen != null ? `<div class="pv-row"><span>Il giorno dello sbusto</span><b>${money(o.valueAtOpen)}</b></div>` : ''}
       <p>${d == null ? 'Senza prezzo pagato.' : d >= 0 ? `Ci avete guadagnato ${money(d)}.` : `Ci avete rimesso ${money(-d)}.`}</p>
     </div>
     <p class="hint">${dateIt(o.date)} · ${o.cards.length} ${o.cards.length === 1 ? 'carta' : 'carte'}, dalla più preziosa.</p>
     <div class="grid">${o.cards.slice().sort((a, b) => cardUnit(b) - cardUnit(a)).map((c) => `<div class="tile">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span>${esc((setInfo(c.setId) || {}).name || c.setId)} · ${esc(c.n)}</span><span>${unitValue(c) != null ? money(unitValue(c)) : '&nbsp;'}</span></div></div>`).join('')}</div>
-    <div class="sheet-actions"><button class="btn danger" id="op-del">Elimina l'apertura</button><button class="btn primary" data-close>Fatto</button></div>`, { full: true });
+    <div class="sheet-actions"><button class="btn danger" id="op-del">Elimina lo sbusto</button><button class="btn primary" data-close>Fatto</button></div>`, { full: true });
   L.sheet.querySelector('#op-del').onclick = async () => {
-    if (!window.confirm(`Eliminare l'apertura «${o.name}»? Le carte restano nella collezione.`)) return;
+    if (!window.confirm(`Eliminare lo sbusto «${o.name}»? Le carte restano nella collezione.`)) return;
     state.openings[id] = { id, del: true, at: Date.now() };
     saveState();
     await closeLayer();
@@ -1732,8 +1847,8 @@ function openBulkSummary(openSet) {
       <div class="pv-row"><span>Valore delle carte uscite</span><b>${money(sv.v)}</b></div>
       <p>${rz.open.paid == null ? '' : sv.v - rz.open.paid >= 0 ? `Ci avete guadagnato ${money(sv.v - rz.open.paid)}.` : `Ci avete rimesso ${money(rz.open.paid - sv.v)}.`}${sv.miss ? ` ${sv.miss} ${sv.miss === 1 ? 'carta' : 'carte'} ancora senza prezzo.` : ''}</p>
     </div>` : '';
-  const L = openLayer(`${sheetHead(rz.open ? 'Fine apertura' : 'Fine lotto')}${opHtml}
-    <p class="hint">${tot} ${tot === 1 ? 'carta' : 'carte'} in ${rows.length} ${rows.length === 1 ? 'espansione' : 'espansioni'}. Tocca un'espansione per vederne le carte; con «Togli» ne levi una sbagliata.</p>
+  const L = openLayer(`${sheetHead(rz.open ? 'Fine sbusto' : 'Fine lotto', 'endlot')}${opHtml}
+    <p class="hint">${tot} ${tot === 1 ? 'carta' : 'carte'} in ${rows.length} ${rows.length === 1 ? 'espansione' : 'espansioni'}.</p>
     <div class="list">${rows.map(({ id, s, list }) => `<button class="lrow" data-bzset="${esc(id)}">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${[...new Set(list.map((e) => e.n))].sort(numSort).map(esc).join(', ')}</span></span><span class="r">${list.length}</span></button><div class="bz-open" data-bzbox="${esc(id)}" hidden></div>`).join('')}</div>
     <div class="sheet-actions"><button class="btn ghost" data-close>Continua il lotto</button><button class="btn primary" id="bz-new">Nuovo lotto</button></div>`, { full: true });
   L.sheet.addEventListener('click', async (e) => {
@@ -1775,7 +1890,7 @@ function openBulkSummary(openSet) {
     await closeLayer();
     $('bz-last').innerHTML = '';
     renderAdd();
-    toast(rec ? 'Apertura salvata in Altro → Aperture bustine. Pronto per un nuovo lotto.' : 'Pronto per un nuovo lotto.');
+    toast(rec ? 'Sbusto salvato in Altro → Sbusti. Pronto per un nuovo lotto.' : 'Pronto per un nuovo lotto.');
   });
   if (openSet) { const r = L.sheet.querySelector(`[data-bzset="${CSS.escape(openSet)}"]`); if (r) r.click(); }
 }
@@ -1974,9 +2089,7 @@ function renderPhoto() {
     : `<div class="ph-block" data-blk="${k}"><p class="hint"><b>Da scegliere</b>${b.pos ? ' · tasca ' + b.pos : ''} · letto «${esc(b.read)}»${b.unsure ? ' (poco leggibile)' : ''}</p>${b.many ? bulkCandidatesHtml(b.many).replace(/data-bpick=/g, `data-blk="${k}" data-bpick=`) : `<p class="empty">${esc(b.none)}</p>`}
     <div class="row"><button class="btn ghost small" data-blkfix="${k}">Inserisci a mano</button><button class="btn ghost small" data-blkdrop="${k}">Scarta</button></div></div>`).join('');
   const tot = rz.session.length;
-  $('ph-sess').innerHTML = openBarHtml() + (tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="ph-end">Fine lotto</button></div></div>` : cam.pending ? '' : album
-    ? '<p class="hint">Fai combaciare le 9 tasche della pagina con i 9 riquadri e tocca il pulsante rosso. Tieni il telefono parallelo alla pagina ed evita i riflessi. Da «Dalla galleria»: la pagina deve riempire tutta la foto.</p>'
-    : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Le carte tagliate dal bordo della foto non vengono lette. Puoi scattare la foto dopo anche mentre legge.</p>');
+  $('ph-sess').innerHTML = openBarHtml() + (tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="ph-end">Fine lotto</button></div></div>` : '');
   if (photoActive()) camStart();
   autoSync();
 }
@@ -2184,6 +2297,16 @@ async function shoot(b64, zoom, opts = {}) {
     const inPile = new Set(rz.session.map((e) => e.setId + '|' + normNum(e.n)));
     // Foto libera con più carte: una carta senza numero leggibile, accanto a carte riconosciute, è quasi sempre
     // un pezzo della carta vicina; si scarta.
+    // Sbusto o espansione fissata: tra più scelte vale quella dell'espansione fissata; se il numero non si trova altrove, si cerca lì.
+    if (rz.fixSet) await Promise.all(read.map(async (x, k) => {
+      const r = res[k];
+      if (r.one && r.ok) return;
+      const m = r.many ? r.many.filter((f) => f.s.id === rz.fixSet) : [];
+      if (m.length === 1) { res[k] = { one: { c: m[0].c, setId: rz.fixSet }, ok: true }; return; }
+      if (!x.numero) return;
+      const c = await findInSet(rz.fixSet, String(x.numero)).catch(() => null);
+      if (c && readMatches(x, c, rz.fixSet, [])) res[k] = { one: { c, setId: rz.fixSet }, ok: true };
+    }));
     const someOk = res.some((r) => r.one && r.ok);
     for (let k = 0; k < read.length; k++) {
       const r = res[k], x = read[k], lang = x.lingua === 'en' ? 'en' : 'it', pos = album ? x.tasca : 0;
@@ -2434,7 +2557,7 @@ function renderSealedList() {
   const q = $('col-q').value.trim();
   empty.hidden = list.length > 0;
   empty.innerHTML = !sealedAll().length
-    ? '<b>Nessun sigillato, per ora</b>Tocca «Aggiungi» in basso e scegli «Sigillati».'
+    ? '<b>Nessun sigillato, per ora</b>'
     : q ? `<b>Nessun sigillato corrisponde a «${esc(q)}»</b>` : '<b>Nessun sigillato con questi filtri</b>';
   const act = [];
   if (sF.type) act.push(['type', SEALED_LABEL[sF.type]]);
@@ -2599,7 +2722,7 @@ function openSealed(it) {
           : pv.diff < -0.009 ? `Costa ${money(-pv.diff)} meno di quanto l'avete pagato (${pv.pct}%): ${pv.best.available ? 'potete comprarne altri a meno.' : 'ma ora è esaurito.'}`
           : pv.diff > 0.009 ? `È salito di ${money(pv.diff)} (+${pv.pct}%) da quando l'avete comprato.`
           : 'Costa come l\'avete pagato.'}</p></div>` : '';
-    L.sheet.innerHTML = `${sheetHead(it.name)}
+    L.sheet.innerHTML = `${sheetHead(it.name, 'sealed')}
       <div class="big-card">
         ${sealedLogo(it, 'cimg')}
         <div class="t">
@@ -2834,8 +2957,7 @@ function newWatch(p, max, back) {
 }
 function watchFields(max, back, price) {
   return `<div class="field"><label for="wt-max">Avvisami se scende sotto (€)</label><input id="wt-max" type="text" inputmode="decimal" value="${esc(moneyInput(max))}" placeholder="${price != null ? 'Ora costa ' + esc(moneyInput(Number(price))) : 'Es. 45'}"></div>
-    <div class="toggle-row"><span>Avvisami quando torna disponibile</span><label class="switch"><input type="checkbox" id="wt-back"${back ? ' checked' : ''}><i></i></label></div>
-    <p class="hint">Gli avvisi arrivano su Telegram a Maurizio. Di notte (23–8) aspettano il messaggio delle 8.</p>`;
+    <div class="toggle-row"><span>Avvisami quando torna disponibile</span><label class="switch"><input type="checkbox" id="wt-back"${back ? ' checked' : ''}><i></i></label></div>`;
 }
 function prodHead(p, fallback) {
   const img = (p && p.image) || (fallback && fallback.img);
@@ -2906,7 +3028,7 @@ function openProduct(p) {
   if (w) return openWatch(w);
   const L = openLayer('', { onClose: () => renderCurrent() });
   const hid = isHidden(p);
-  L.sheet.innerHTML = `${sheetHead('Prodotto')}${prodHead(p)}${otherShopsHtml(p)}${watchFields(null, !p.available, p.price)}
+  L.sheet.innerHTML = `${sheetHead('Prodotto', 'watch')}${prodHead(p)}${otherShopsHtml(p)}${watchFields(null, !p.available, p.price)}
     <div class="sheet-actions"><button class="btn ghost" id="wt-hide">${hid ? 'Mostra di nuovo' : 'Non mi interessa'}</button><button class="btn primary" id="wt-save">Avvisami</button></div>`;
   L.sheet.addEventListener('click', (e) => {
     const b = e.target.closest('.other-shops [data-prod]');
@@ -2932,7 +3054,7 @@ function openWatch(it) {
   const L = openLayer('', { onClose: () => renderCurrent() });
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
   const p = shopByKey.get(it.watch.shop + ':' + it.watch.pid);
-  L.sheet.innerHTML = `${sheetHead(it.name)}${prodHead(p, { img: it.watch.img, url: it.watch.url, name: it.name, shop: it.watch.shop })}${p ? otherShopsHtml(p) : ''}${watchFields(it.watch.max, it.watch.back, p && p.price)}
+  L.sheet.innerHTML = `${sheetHead(it.name, 'watch')}${prodHead(p, { img: it.watch.img, url: it.watch.url, name: it.name, shop: it.watch.shop })}${p ? otherShopsHtml(p) : ''}${watchFields(it.watch.max, it.watch.back, p && p.price)}
     <div class="field"><label for="wt-notes">Note</label><textarea id="wt-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>
     <div class="sheet-actions"><button class="btn danger" id="wt-del">Togli avviso</button><button class="btn ghost" id="wt-buy">L'ho comprato</button><button class="btn primary" data-close>Fatto</button></div>`;
   L.sheet.addEventListener('change', (e) => {
@@ -2969,9 +3091,8 @@ function linkScore(words, p) {
 function openLinkPicker(it, done) {
   const L = openLayer('');
   const start = normTxt([it.setId ? setNameOf(it) : '', SEALED_LABEL[it.type] === 'ETB' ? 'etb' : '', it.name.split('·').pop()].join(' ')).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w, i, a) => w && a.indexOf(w) === i).join(' ');
-  L.sheet.innerHTML = `${sheetHead('Collega ai negozi')}
+  L.sheet.innerHTML = `${sheetHead('Collega ai negozi', 'link')}
     <div class="searchbar"><input id="lk-q" type="search" value="${esc(start)}" autocomplete="off" aria-label="Cerca il prodotto"></div>
-    <p class="hint">Tocca il prodotto uguale al vostro (ritocca per scollegarlo). Il valore diventa il prezzo più basso tra i prodotti collegati, disponibili se ce ne sono.</p>
     <div class="list" id="lk-list"></div>`;
   const draw = () => {
     const words = normTxt(L.sheet.querySelector('#lk-q').value).split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !['pokemon', 'the', 'di', 'da', 'del', 'card', 'game'].includes(w));
@@ -3131,8 +3252,8 @@ function renderDex() {
   const empty = $('dex-empty');
   empty.hidden = out.length > 0;
   empty.innerHTML = dexF.mode === 'have' && !taken
-    ? '<b>Il Pokédex è ancora vuoto</b>Le carte che aggiungete compaiono qui da sole. Le carte appena inserite servono qualche secondo per trovare il loro numero.'
-    : '<b>Nessun Pokémon trovato</b>Prova un altro nome o numero.';
+    ? '<b>Il Pokédex è ancora vuoto</b>'
+    : '<b>Nessun Pokémon trovato</b>';
   // Immagini grigie dei mancanti, solo quando sono sullo schermo
   if (dexImgObserver) dexImgObserver.disconnect();
   if ('IntersectionObserver' in window) {
@@ -3226,7 +3347,7 @@ function renderMore() {
     : '<p class="hint">Nessuna posizione ancora.</p>';
   const at = pref('pricesAt', 0);
   const n = Object.keys(prices).length;
-  $('prices-info').textContent = `Prezzi Cardmarket da TCGdex, aggiornati da soli una volta al giorno. ${n ? `Carte con prezzo: ${numFmt.format(n)}.` : ''} ${at ? 'Ultimo aggiornamento: ' + new Date(at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : ''}`;
+  $('prices-info').textContent = `${n ? `Carte con prezzo: ${numFmt.format(n)}.` : ''} ${at ? 'Ultimo aggiornamento: ' + new Date(at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '.' : ''}`;
   renderBinders();
   $('app-version').textContent = 'PokeME · versione ' + APP_VERSION;
   renderInstall();
@@ -3335,7 +3456,7 @@ document.addEventListener('click', async (e) => {
 const VH_RANGES = [[30, '30 giorni'], [90, '3 mesi'], [365, '1 anno'], [0, 'Tutto']];
 let vhRange = pref('vhRange', 90);
 async function openValueHistory() {
-  const L = openLayer(`${sheetHead('Andamento del valore')}<div id="vh-body"><p class="loading">Carico lo storico…</p></div>`);
+  const L = openLayer(`${sheetHead('Andamento del valore', 'value')}<div id="vh-body"><p class="loading">Carico lo storico…</p></div>`);
   if (!cloudUser || !cloud.col) { L.sheet.querySelector('#vh-body').innerHTML = '<p class="empty"><b>Serve l\'accesso</b>Lo storico del valore è su DR HUB: accedi in Altro → Collezione online.</p>'; return; }
   let rows;
   try {
@@ -3374,8 +3495,7 @@ async function openValueHistory() {
       ${list.length > 1 ? vhChart(list) : '<p class="hint">Per ora c\'è un solo giorno: il grafico si riempie una notte alla volta.</p>'}
       ${up.length ? `<div class="field"><label>Salite di più in una settimana</label><div class="list">${up.map(moveRow).join('')}</div></div>` : ''}
       ${down.length ? `<div class="field"><label>Scese di più in una settimana</label><div class="list">${down.map(moveRow).join('')}</div></div>` : ''}
-      <details class="vh-table"><summary>Valori giorno per giorno</summary><table><thead><tr><th>Giorno</th><th>Carte</th><th>Sigillati</th><th>Totale</th></tr></thead><tbody>${list.slice().reverse().map((r) => `<tr><td>${dateIt(r.day)}</td><td>${money(r.c)}</td><td>${money(r.s)}</td><td><b>${money(r.v)}</b></td></tr>`).join('')}</tbody></table></details>
-      <p class="hint">Il valore si salva ogni notte su DR HUB con i prezzi Cardmarket del giorno. Se una carta sale molto (almeno +30% e +2 € in una settimana) arriva un messaggio su Telegram.</p>`;
+      <details class="vh-table"><summary>Valori giorno per giorno</summary><table><thead><tr><th>Giorno</th><th>Carte</th><th>Sigillati</th><th>Totale</th></tr></thead><tbody>${list.slice().reverse().map((r) => `<tr><td>${dateIt(r.day)}</td><td>${money(r.c)}</td><td>${money(r.s)}</td><td><b>${money(r.v)}</b></td></tr>`).join('')}</tbody></table></details>`;
     bindVhChart(box, list);
   };
   draw();

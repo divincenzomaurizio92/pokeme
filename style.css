@@ -596,3 +596,22 @@ small.muted { color: var(--muted); font-weight: 400; }
 h3.sub { font-size: 0.95rem; margin: 18px 0 2px; }
 #trade-share { margin: 0 0 12px; }
 #cloud-backups .place-row .t { flex: 1; }
+
+/* ===== v28 ===== */
+/* Carta singola: inquadratura verticale, con il riquadro nelle proporzioni di una carta (63 × 88 mm).
+   La foto mandata a Claude è la parte visibile del riquadro, quindi anche lei verticale. */
+.ph-cam:not(.album):not(.nocam) { --camh: clamp(260px, 40vh, 420px); height: var(--camh); width: min(100%, calc(var(--camh) * 0.78)); }
+.ph-cam:not(.album) .ph-frame { inset: auto; left: 50%; top: 50%; transform: translate(-50%, -50%); height: 88%; aspect-ratio: 63 / 88; max-width: 92%; border-radius: 10px; }
+.op-strip { margin-bottom: 6px; }
+#op-set { width: 100%; }
+/* Aiuto «?» */
+.qhelp { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid currentColor; background: transparent; color: var(--muted);
+  font: 700 0.8rem/1 var(--font-title, inherit); display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; vertical-align: middle; }
+.qhelp:active { transform: scale(0.92); }
+h2 .qhelp { margin-left: 6px; position: relative; top: -2px; }
+.top-help { color: #fff; border-color: rgba(255,255,255,0.85); width: 28px; height: 28px; font-size: 0.9rem; margin-right: 10px; }
+.sheet-head .qhelp { margin-right: 2px; }
+.help-body { font-size: 0.95rem; line-height: 1.45; padding-bottom: 12px; }
+.help-body ul { margin: 0; padding-left: 18px; }
+.help-body li { margin-bottom: 8px; }
+.help-body p { margin: 0 0 8px; }
