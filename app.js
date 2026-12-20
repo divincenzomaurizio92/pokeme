@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -244,6 +244,50 @@ function setIdOfCard(cardId, group) {
   return '';
 }
 
+/* ===== Collezione Classica del 30° (30th-c) =====
+   Sulle carte è stampato il numero della carta ORIGINALE (Charizard 4/102, come nel Set Base), e TCGdex non ha ancora le immagini.
+   Per ognuna: carta della Classica, espansione e numero originali, immagine dell'originale (stesso disegno, senza bordo dorato).
+   Fonte dei numeri: cardrake.com (cel30c), controllati uno per uno con il catalogo TCGdex il 20/12/2026. */
+const CLASSIC_SET = '30th-c';
+const CLASSIC = new Map([
+  ['001', 'base1', '4', 102, 'base/base1/4'],
+  ['002', 'ex1', '5', 109, 'ex/ex1/5'],
+  ['003', 'ex11', '11', 113, 'ex/ex11/11'],
+  ['004', 'bw10', '11', 101, 'bw/bw10/11'],
+  ['005', 'gym1', '18', 132, 'gym/gym1/18'],
+  ['006', 'ex7', '19', 109, 'ex/ex7/19'],
+  ['007', 'neo1', '25', 111, 'neo/neo1/25'],
+  ['008', 'sm9', '33', 181, 'sm/sm9/33'],
+  ['009', 'xy9', '41', 122, 'xy/xy9/41'],
+  ['010', 'dp6', '43', 146, 'dp/dp6/43'],
+  ['011', 'pl1', '47', 127, 'pl/pl1/47'],
+  ['012', 'swsh4', '50', 185, 'swsh/swsh4/50'],
+  ['013', 'sm4', '57', 111, 'sm/sm4/57'],
+  ['014', 'base1', '58', 102, 'base/base1/58'],
+  ['015', 'gym2', '69', 132, 'gym/gym2/69'],
+  ['016', 'bw6', '85', 124, 'bw/bw6/85'],
+  ['017', 'sm1', '89', 149, 'sm/sm1/89'],
+  ['018', 'hgss4', '94', 102, 'hgss/hgss4/94'],
+  ['019', 'hgss4', '99', 102, 'hgss/hgss4/99'],
+  ['020', 'hgss4', '100', 102, 'hgss/hgss4/100'],
+  ['021', 'bw3', '101', 101, 'bw/bw3/101'],
+  ['022', 'dp4', '106', 106, 'dp/dp4/106'],
+  ['023', 'xy5', '106', 160, 'xy/xy5/106'],
+  ['024', 'neo4', '106', 105, 'neo/neo4/106'],
+  ['025', 'ex10', '108', 115, 'ex/ex10/108'],
+  ['026', 'swsh8', '114', 264, 'swsh/swsh8/114'],
+  ['027', 'swsh9', '123', 172, 'swsh/swsh9/123'],
+  ['028', 'swsh1', '138', 202, 'swsh/swsh1/138'],
+  ['029', 'ecard2', '149', 147, 'ecard/ecard2/149'],
+  ['030', 'sv02', '203', 193, 'sv/sv02/203'],
+].map(([n, set, num, tot, img]) => [`${CLASSIC_SET}-${n}`, { n, set, num, tot, img: 'https://assets.tcgdex.net/en/' + img }]));
+/* Immagine di ripiego per una Classica senza immagine: «classic:» la fa mostrare con il bordo dorato. Quando TCGdex avrà l'immagine vera, vince quella. */
+function withClassic(c) {
+  if (!c || c.img) return c;
+  const k = CLASSIC.get(c.id);
+  return k ? { ...c, img: 'classic:' + k.img } : c;
+}
+const isClassicImg = (x) => String(x || '').startsWith('classic:');
 function slimSet(d) {
   return {
     id: d.id, name: d.name, serie: (d.serie && d.serie.id) || '',
@@ -256,7 +300,7 @@ function setDetail(lang, id) {
 }
 /* Carte di un'espansione. In italiano si completa con l'inglese: immagini mancanti e carte non ancora tradotte. */
 async function setCards(lang, id) {
-  if (lang !== 'it') return setDetail(lang, id);
+  if (lang !== 'it') { const d = await setDetail(lang, id); return d && id === CLASSIC_SET ? { ...d, cards: d.cards.map(withClassic) } : d; }
   const [it, en] = await Promise.all([setDetail('it', id).catch(() => null), setDetail('en', id).catch(() => null)]);
   if (!it) return en;
   if (!en) return it;
@@ -265,7 +309,7 @@ async function setCards(lang, id) {
   const have = new Set(cards.map((c) => c.id));
   for (const c of en.cards) if (!have.has(c.id)) cards.push(c);
   cards.sort((a, b) => numSort(a.n, b.n));
-  return { ...it, official: it.official || en.official, total: Math.max(it.total, en.total), cards };
+  return { ...it, official: it.official || en.official, total: Math.max(it.total, en.total), cards: cards.map(withClassic) };
 }
 function slimCard(d) {
   return {
@@ -281,7 +325,7 @@ function cardDetail(lang, id) {
     if (!d && l === 'it') d = await api(`en/cards/${encodeURIComponent(id)}`);
     if (d && d.pricing) storePrice(id, d.pricing);
     return d ? slimCard(d) : null;
-  });
+  }).then(withClassic);
 }
 async function searchCards(lang, q) {
   const group = groupOf(lang);
@@ -289,17 +333,17 @@ async function searchCards(lang, q) {
   let d = await api(`${lang}/cards?name=${encodeURIComponent(q)}`);
   if ((!d || !d.length) && lang === 'it') d = await api(`en/cards?name=${encodeURIComponent(q)}`);
   return (d || [])
-    .map((c) => ({ id: c.id, n: c.localId, name: c.name, img: c.image || '', setId: setIdOfCard(c.id, group) }))
+    .map((c) => withClassic({ id: c.id, n: c.localId, name: c.name, img: c.image || '', setId: setIdOfCard(c.id, group) }))
     .filter((c) => c.setId && idx[group].byId.has(c.setId))
     .sort((a, b) => idx[group].byId.get(b.setId).order - idx[group].byId.get(a.setId).order)
     .slice(0, 90);
 }
 
 /* Immagini: se manca quella nella lingua scelta si prova l'inglese, poi un riquadro col nome. */
-function imgSrc(base, q) { return base ? `${base}/${q || 'low'}.webp` : ''; }
+function imgSrc(base, q) { return base ? `${String(base).replace(/^classic:/, '')}/${q || 'low'}.webp` : ''; }
 function imgTag(base, cls, q, alt) {
   return base
-    ? `<img class="${cls}" src="${esc(imgSrc(base, q))}" loading="lazy" decoding="async" alt="${esc(alt || '')}" data-fb="1">`
+    ? `<img class="${cls}${isClassicImg(base) ? ' classic-img' : ''}" src="${esc(imgSrc(base, q))}" loading="lazy" decoding="async" alt="${esc(alt || '')}" data-fb="1">`
     : `<div class="${cls} noimg">${esc(alt || 'Senza immagine')}</div>`;
 }
 document.addEventListener('error', (e) => {
@@ -393,14 +437,15 @@ function addCard(card, o) {
 /* Numero di Pokédex di una carta: solo se raffigura un solo Pokémon (le carte con due Pokémon non contano). */
 function dexNumber(list) { return Array.isArray(list) && list.length === 1 ? Number(list[0]) || 0 : 0; }
 /* Completa rarità, tipo, immagine e numero di Pokédex quando arrivano i dettagli della carta. */
-const needsEnrich = (it) => !isSealed(it) && (!it.rarity || !it.category || !it.img || it.dex === undefined);
+const needsEnrich = (it) => !isSealed(it) && (!it.rarity || !it.category || !it.img || isClassicImg(it.img) || it.dex === undefined);
 async function enrich(it) {
   if (!needsEnrich(it)) return;
   try {
     const d = await cardDetail(it.lang, it.card);
     if (!d) return;
     let ch = false;
-    for (const [k, v] of [['rarity', d.rarity], ['category', d.category], ['img', d.img]]) if (!it[k] && v) { it[k] = v; ch = true; }
+    // L'immagine di ripiego delle Classiche («classic:») lascia il posto a quella vera appena il catalogo la ha.
+    for (const [k, v] of [['rarity', d.rarity], ['category', d.category], ['img', d.img]]) if (v && v !== it[k] && (!it[k] || (k === 'img' && isClassicImg(it[k]) && !isClassicImg(v)))) { it[k] = v; ch = true; }
     if (it.dex === undefined && Array.isArray(d.dex)) { it.dex = dexNumber(d.dex); ch = true; }
     if (ch) saveState();
   } catch (e) { /* riprova più avanti */ }
@@ -1268,6 +1313,29 @@ function bulkCandidatesHtml(found) {
   return `<p class="hint">${found.length > 1 ? 'Più espansioni possibili: tocca quella con il simbolo uguale alla tua carta.' : 'Tocca la carta se è la tua:'}</p>
     <div class="grid">${found.map(({ c, s }) => `<button class="tile" data-bpick="${esc(s.id)}" data-bnum="${esc(c.n)}" data-bid="${esc(c.id)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span class="setline">${s.symbol ? `<img class="sym-mini" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}${esc(s.name)}</span><span>${esc(c.n)}${s.official ? '/' + s.official : ''}</span></div></button>`).join('')}</div>`;
 }
+/* Le Classiche che portano stampato questo numero originale (es. 4/102 → Charizard Classico). */
+async function classicByNumber(num, tot) {
+  const ids = [...CLASSIC.entries()].filter(([, k]) => normNum(k.num) === normNum(num) && (!tot || k.tot === Number(tot))).map(([id]) => id);
+  if (!ids.length) return [];
+  const d = await setCards(catLang('x'), CLASSIC_SET).catch(() => null);
+  const s = setInfo(CLASSIC_SET) || { id: CLASSIC_SET, name: 'Collezione Classica del 30°', order: 0 };
+  return ((d && d.cards) || []).filter((c) => ids.includes(c.id)).map((c) => ({ c, s }));
+}
+/* Foto di una Classica (bordo dorato): si cerca solo tra le 30 Classiche, per numero originale e poi per nome. */
+async function classicRead(x) {
+  const d = await setCards(catLang('x'), CLASSIC_SET).catch(() => null);
+  if (!d) return null;
+  const s = setInfo(CLASSIC_SET) || { id: CLASSIC_SET, name: 'Collezione Classica del 30°', order: 0 };
+  const n = normName(x.nome);
+  const nameOk = (c) => !n || ((m) => m && (m === n || m.startsWith(n) || n.startsWith(m)))(normName(c.name));
+  // Prima il numero originale (e il totale, se letto): basta da solo, anche se il nome è scritto in un'altra lingua.
+  const t = x.totale ? parseInt(String(x.totale).replace(/\D/g, ''), 10) : 0;
+  let L = d.cards.filter((c) => { const k = CLASSIC.get(c.id); return k && x.numero && normNum(k.num) === normNum(x.numero) && (!t || k.tot === t); });
+  if (L.length > 1) { const f = L.filter(nameOk); if (f.length) L = f; }
+  if (!L.length && n) L = d.cards.filter(nameOk);
+  if (L.length === 1) return { one: { c: L[0], setId: CLASSIC_SET }, ok: true };
+  return L.length ? { many: L.map((c) => ({ c, s })) } : null;
+}
 async function findInSet(setId, num) {
   const d = await setCards(catLang('x'), setId);
   return d && d.cards.find((x) => normNum(x.n) === normNum(num));
@@ -1315,10 +1383,11 @@ async function resolveCard(q, opts = {}) {
   if (m) {
     const den = parseInt(m[2], 10);
     const cands = ix.sets.filter((s) => s.official === den || s.total === den).sort((a, b) => rank(b) - rank(a)).slice(0, 16);
-    if (!cands.length) return { none: `Nessuna espansione con ${den} carte.` };
+    if (!cands.length && !(await classicByNumber(m[1], den)).length) return { none: `Nessuna espansione con ${den} carte.` };
     if (opts.loading) opts.loading();
     const found = [];
     await pool(cands, 4, async (s) => { try { const c = await findInSet(s.id, m[1]); if (c) found.push({ c, s }); } catch (e) { /* salta */ } });
+    found.push(...(await classicByNumber(m[1], den)));
     found.sort((a, b) => rank(b.s) - rank(a.s));
     return finish(found) || { none: `Non trovo la carta ${m[1]} nelle espansioni da ${den} carte. Prova il nome del Pokémon.` };
   }
@@ -1618,12 +1687,15 @@ async function byNameInSet(x) {
 /* → { one, ok } (ok = confermata dal catalogo) · { many } · { none } */
 async function resolveRead(x) {
   if (x.lingua === 'ja') return { none: 'Carta giapponese: per ora si aggiunge da «Per espansione».' };
+  if (x.classica) { const r = await classicRead(x).catch(() => null); if (r) return r; }
   let best = null;
   for (const q of readQueries(x)) {
     let r;
     try { r = await resolveCard(q, { name: x.nome, num: x.numero }); } catch (e) { r = null; }
     if (!r) continue;
     if (r.one) {
+      const twin = !x.classica && r.one.setId !== CLASSIC_SET && x.numero && x.totale ? await classicByNumber(x.numero, x.totale).catch(() => []) : [];
+      if (twin.length && readMatches(x, r.one.c, r.one.setId)) return { many: [{ c: r.one.c, s: setInfo(r.one.setId) || { id: r.one.setId, name: r.one.setId } }, ...twin] };
       if (readMatches(x, r.one.c, r.one.setId)) return { ...r, ok: true };
       if (!best || !best.many) best = { many: [{ c: r.one.c, s: setInfo(r.one.setId) || { id: r.one.setId, name: r.one.setId } }] };
       continue;
@@ -2392,7 +2464,7 @@ function binderOf(n) {
 async function dexCards(n) {
   const list = await cached('dex:' + n, 14 * DAY, async () => {
     const d = await api(`en/cards?dexId=eq:${n}`);
-    return (d || []).map((c) => ({ id: c.id, n: c.localId, name: c.name, img: c.image || '' }));
+    return (d || []).map((c) => withClassic({ id: c.id, n: c.localId, name: c.name, img: c.image || '' }));
   });
   const dex = [n];
   const ix = await loadIndex('x');

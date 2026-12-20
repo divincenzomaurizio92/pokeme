@@ -369,3 +369,6 @@ button.tot.link b { color: var(--red); }
 .ph-dup .t { flex: 1; display: flex; flex-direction: column; font-size: 0.8rem; color: var(--muted, #666); min-width: 0; }
 .ph-dup .t b { color: var(--ink); font-size: 0.9rem; }
 .ph-dup .btn { padding: 5px 9px; }
+
+/* v17 · Collezione Classica del 30°: immagine dell'originale con il bordo dorato */
+img.classic-img { outline: 3px solid #d4a72c; outline-offset: -3px; }
