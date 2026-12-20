@@ -377,3 +377,42 @@ img.classic-img { outline: 3px solid #d4a72c; outline-offset: -3px; }
 .bz-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .bz-del { border: 1px solid var(--line); background: var(--card); color: var(--red-dark); border-radius: 8px; padding: 6px 0; font: inherit; font-size: 13px; font-weight: 600; }
 .bz-del:active { background: var(--red-soft); }
+
+/* v20 · Scatto automatico: pulsante «Auto» e bordo dell'inquadratura */
+.ph-side .auto-btn { margin-left: 6px; padding: 0 10px; font-size: 0.8rem; }
+.ph-side .auto-btn.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.ph-cam.auto { box-shadow: inset 0 0 0 3px var(--good); }
+.ph-queue { color: var(--red-dark); }
+
+/* v20 · Carta senza immagine: segnaposto a Pokéball */
+.noimg:not(.sym):not(.sym-mini) { display: flex !important; align-items: center; justify-content: center; flex-direction: column; gap: 6px; background: linear-gradient(to bottom, var(--red-soft) 0 48%, #fff 48%); border: 1.5px solid var(--line); color: var(--ink); font-weight: 600; }
+.noimg .pb { display: block; position: relative; width: 38%; max-width: 46px; aspect-ratio: 1; border-radius: 50%; border: 3px solid var(--ink); background: linear-gradient(to bottom, var(--red) 0 44%, var(--ink) 44% 56%, #fff 56%); flex: none; }
+.noimg .pb::after { content: ''; position: absolute; left: 50%; top: 50%; width: 34%; height: 34%; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; border: 2.5px solid var(--ink); }
+.noimg span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; line-height: 1.2; }
+.flash .noimg .pb, .crow .noimg .pb, .rc .noimg .pb, .ph-dup .noimg .pb, .bz-card .noimg .pb { width: 60%; border-width: 2px; }
+.flash .noimg span, .crow .noimg span, .rc .noimg span, .ph-dup .noimg span { display: none; }
+
+/* v20 · Lampo verde quando una carta entra */
+.flash.added { animation: flashOk 0.9s ease-out; }
+@keyframes flashOk { 0% { background: #D3F2DD; border-color: var(--good); transform: scale(1.02); } 100% { background: var(--card); border-color: var(--ink); transform: none; } }
+
+/* v20 · Collezione: vista elenco, ultime entrate, Pokédex */
+.searchbar #col-view { flex: none; }
+.grid.list { display: flex; flex-direction: column; gap: 6px; }
+.crow { display: flex; align-items: center; gap: 10px; width: 100%; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); padding: 6px 8px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.crow .cimg { width: 40px; flex: none; }
+.crow .t { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 0.85rem; }
+.crow .t b, .crow .t span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crow .t span { color: var(--muted); font-size: 0.78rem; }
+.crow .r { flex: none; display: flex; flex-direction: column; align-items: flex-end; font-size: 0.8rem; }
+.crow .r span { color: var(--muted); }
+.recent { margin: 0 0 10px; }
+.recent .hint { margin: 0 0 4px; }
+.recent-row { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.recent-row::-webkit-scrollbar { display: none; }
+.rc { flex: none; width: 54px; background: none; border: 0; padding: 0; cursor: pointer; }
+.rc .cimg { width: 54px; }
+.totals .dexline { grid-column: 1 / -1; }
+.dexline .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.dexline .row > span { font-size: 0.8rem; color: var(--muted); }
+.dexline .row b { font-size: 0.95rem; }

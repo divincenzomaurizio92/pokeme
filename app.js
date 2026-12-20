@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 19;
+const APP_VERSION = 20;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -74,6 +74,36 @@ function toast(msg, action) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.classList.remove('show'); el.style.pointerEvents = 'none'; }, action ? 5000 : 2600);
 }
+
+/* ================= REGISTRO DEGLI ERRORI =================
+   Gli errori dell'app finiscono su DR HUB (tabella pokemon_errors, solo scrittura), così si vedono anche se nessuno li segnala.
+   Al massimo 20 per apertura, senza ripetere lo stesso; senza accesso o senza rete aspettano sul telefono. */
+const errSeen = new Set();
+let errSent = 0;
+function reportError(message, detail, place) {
+  try {
+    const msg = String(message || 'errore').slice(0, 500);
+    if (errSeen.has(msg) || errSent >= 20) return;
+    errSeen.add(msg); errSent++;
+    const row = { version: typeof APP_VERSION !== 'undefined' ? APP_VERSION : null, message: msg, detail: String(detail || '').slice(0, 2000), place: String(place || location.hash || '').slice(0, 200) };
+    const wait = JSON.parse(localStorage.getItem('pokeme.errWait') || '[]').slice(-19);
+    wait.push(row);
+    localStorage.setItem('pokeme.errWait', JSON.stringify(wait));
+    flushErrors();
+  } catch (e) { /* il registro non deve mai rompere l'app */ }
+}
+async function flushErrors() {
+  try {
+    if (typeof sb === 'undefined' || !sb || typeof cloudUser === 'undefined' || !cloudUser || !navigator.onLine) return;
+    const wait = JSON.parse(localStorage.getItem('pokeme.errWait') || '[]');
+    if (!wait.length) return;
+    localStorage.setItem('pokeme.errWait', '[]');
+    const { error } = await sb.from('pokemon_errors').insert(wait);
+    if (error) console.warn('[PokeME] registro errori', error.message);
+  } catch (e) { /* riprova alla prossima */ }
+}
+window.addEventListener('error', (e) => { if (e.message) reportError(e.message, `${e.filename || ''}:${e.lineno || ''}:${e.colno || ''} ${(e.error && e.error.stack) || ''}`, 'error'); });
+window.addEventListener('unhandledrejection', (e) => { const r = e.reason; reportError((r && r.message) || String(r), (r && r.stack) || '', 'promise'); });
 
 /* ================= ARCHIVIO SUL TELEFONO =================
    IndexedDB con due cassetti: «kv» per la collezione e i prezzi, «cache» per il catalogo scaricato.
@@ -144,6 +174,10 @@ async function loadStateAsync() {
       state.places = Array.isArray(data.places) ? data.places : [];
       if (data.binders && Array.isArray(data.binders.list)) state.binders = data.binders;
       if (data.hidden && typeof data.hidden === 'object') state.hidden = data.hidden;
+      // Carte entrate con il nome inglese (catalogo italiano senza traduzione): nome all'italiana, una volta sola.
+      let fixed = 0;
+      for (const it of state.items) if (it.name && it.lang !== 'en' && it.lang !== 'ja' && !isSealed(it) && itName(it.name) !== it.name) { it.name = itName(it.name); it.updatedAt = Date.now(); fixed++; }
+      if (fixed) setTimeout(() => saveState(), 0);
     }
   } catch (e) { console.warn('[PokeME] lettura dei dati', e); }
   const p = idb ? await idbGet('kv', 'prices') : null;
@@ -298,16 +332,31 @@ function slimSet(d) {
 function setDetail(lang, id) {
   return cached(`set:${lang}:${id}`, 14 * DAY, async () => { const d = await api(`${lang}/sets/${encodeURIComponent(id)}`); return d ? slimSet(d) : null; });
 }
+/* Nomi inglesi delle carte non ancora tradotte nel catalogo italiano, resi come sulle carte italiane:
+   «Alolan Exeggutor» → «Exeggutor di Alola», «Team Rocket's Mewtwo» → «Mewtwo del Team Rocket»,
+   «Erika's Jigglypuff» → «Jigglypuff di Erika», «Dark Charizard» → «Charizard Oscuro». I nomi dei Pokémon sono uguali. */
+const REGIONI_IT = { Alolan: 'di Alola', Galarian: 'di Galar', Hisuian: 'di Hisui', Paldean: 'di Paldea' };
+const isPoke = (w) => typeof DEX_NAMES !== 'undefined' && DEX_NAMES.some((d) => d.toLowerCase() === String(w).toLowerCase());
+function itName(name) {
+  const n = String(name || '');
+  let r = n.match(/^(Alolan|Galarian|Hisuian|Paldean) (.+?)([- ](?:ex|EX|GX|V|VMAX|VSTAR))?$/);
+  if (r) return `${r[2]} ${REGIONI_IT[r[1]]}${r[3] || ''}`;
+  if ((r = n.match(/^Team Rocket's (.+)$/))) return `${r[1]} del Team Rocket`;
+  if ((r = n.match(/^Dark (\S+)(.*)$/)) && isPoke(r[1])) return `${r[1]} Oscuro${r[2]}`;
+  if ((r = n.match(/^([A-Z][\w.]+)'s (\S+)(.*)$/)) && isPoke(r[2])) return `${r[2]} di ${r[1]}${r[3]}`;
+  return n;
+}
+const itCard = (c) => (c && c.name && itName(c.name) !== c.name ? { ...c, name: itName(c.name) } : c);
 /* Carte di un'espansione. In italiano si completa con l'inglese: immagini mancanti e carte non ancora tradotte. */
 async function setCards(lang, id) {
   if (lang !== 'it') { const d = await setDetail(lang, id); return d && id === CLASSIC_SET ? { ...d, cards: d.cards.map(withClassic) } : d; }
   const [it, en] = await Promise.all([setDetail('it', id).catch(() => null), setDetail('en', id).catch(() => null)]);
-  if (!it) return en;
+  if (!it) return en ? { ...en, cards: en.cards.map(itCard) } : en;
   if (!en) return it;
   const enMap = new Map(en.cards.map((c) => [c.id, c]));
   const cards = it.cards.map((c) => (c.img ? c : { ...c, img: (enMap.get(c.id) || {}).img || '' }));
   const have = new Set(cards.map((c) => c.id));
-  for (const c of en.cards) if (!have.has(c.id)) cards.push(c);
+  for (const c of en.cards) if (!have.has(c.id)) cards.push(itCard(c));
   cards.sort((a, b) => numSort(a.n, b.n));
   return { ...it, official: it.official || en.official, total: Math.max(it.total, en.total), cards: cards.map(withClassic) };
 }
@@ -320,9 +369,9 @@ function slimCard(d) {
 }
 function cardDetail(lang, id) {
   const l = lang === 'ja' ? 'ja' : 'it';
-  return cached(`card2:${l}:${id}`, 30 * DAY, async () => {
+  return cached(`card3:${l}:${id}`, 30 * DAY, async () => {
     let d = await api(`${l}/cards/${encodeURIComponent(id)}`);
-    if (!d && l === 'it') d = await api(`en/cards/${encodeURIComponent(id)}`);
+    if (!d && l === 'it') { d = await api(`en/cards/${encodeURIComponent(id)}`); if (d) d = { ...d, name: itName(d.name) }; }
     if (d && d.pricing) storePrice(id, d.pricing);
     return d ? slimCard(d) : null;
   }).then(withClassic);
@@ -330,10 +379,10 @@ function cardDetail(lang, id) {
 async function searchCards(lang, q) {
   const group = groupOf(lang);
   await loadIndex(group);
-  let d = await api(`${lang}/cards?name=${encodeURIComponent(q)}`);
-  if ((!d || !d.length) && lang === 'it') d = await api(`en/cards?name=${encodeURIComponent(q)}`);
+  let d = await api(`${lang}/cards?name=${encodeURIComponent(q)}`), fromEn = false;
+  if ((!d || !d.length) && lang === 'it') { d = await api(`en/cards?name=${encodeURIComponent(q)}`); fromEn = true; }
   return (d || [])
-    .map((c) => withClassic({ id: c.id, n: c.localId, name: c.name, img: c.image || '', setId: setIdOfCard(c.id, group) }))
+    .map((c) => withClassic({ id: c.id, n: c.localId, name: fromEn ? itName(c.name) : c.name, img: c.image || '', setId: setIdOfCard(c.id, group) }))
     .filter((c) => c.setId && idx[group].byId.has(c.setId))
     .sort((a, b) => idx[group].byId.get(b.setId).order - idx[group].byId.get(a.setId).order)
     .slice(0, 90);
@@ -344,7 +393,7 @@ function imgSrc(base, q) { return base ? `${String(base).replace(/^classic:/, ''
 function imgTag(base, cls, q, alt) {
   return base
     ? `<img class="${cls}${isClassicImg(base) ? ' classic-img' : ''}" src="${esc(imgSrc(base, q))}" loading="lazy" decoding="async" alt="${esc(alt || '')}" data-fb="1">`
-    : `<div class="${cls} noimg">${esc(alt || 'Senza immagine')}</div>`;
+    : `<div class="${cls} noimg"><i class="pb" aria-hidden="true"></i><span>${esc(alt || 'Senza immagine')}</span></div>`;
 }
 document.addEventListener('error', (e) => {
   const t = e.target;
@@ -356,7 +405,10 @@ document.addEventListener('error', (e) => {
   }
   const div = document.createElement('div');
   div.className = t.className + ' noimg';
-  div.textContent = t.classList.contains('sym') || t.classList.contains('sym-mini') || !t.closest('.tile,.big-card,.preview') ? '' : t.alt || 'Senza immagine';
+  if (!(t.classList.contains('sym') || t.classList.contains('sym-mini'))) {
+    const label = t.closest('.tile,.big-card,.preview') ? t.alt || 'Senza immagine' : '';
+    div.innerHTML = `<i class="pb" aria-hidden="true"></i>${label ? `<span>${esc(label)}</span>` : ''}`;
+  }
   t.replaceWith(div);
 }, true);
 
@@ -617,7 +669,8 @@ function renderTotals() {
     $('totals').innerHTML = own.length || sealedN ? `
       <div class="tot main"><b>${money(total)}</b><span>${label}</span></div>
       <div class="tot"><b>${numFmt.format(cards)}</b><span>carte</span></div>
-      <button class="tot link" id="tot-sets"><b>${numFmt.format(sets)} ›</b><span>espansioni</span></button>` : '';
+      <button class="tot link" id="tot-sets"><b>${numFmt.format(sets)} ›</b><span>espansioni</span></button>
+      ${dexLine()}` : '';
   }
 }
 
@@ -660,6 +713,21 @@ function tileHtml(it, extra) {
     <div class="cap"><b>${esc(it.name)}</b><span>${esc(setNameOf(it))} · ${esc(it.n)}</span>${extra || `<span>${v != null ? money(v) : '&nbsp;'}</span>`}</div>
   </button>`;
 }
+/* Vista elenco: una riga per carta (immagine piccola, nome, espansione e numero, valore). */
+let colView = pref('colView', 'grid');
+function rowHtml(it) {
+  const v = itemValue(it);
+  const flags = [it.lang !== 'it' ? LANG_SHORT[it.lang] : '', it.variant === 'firstEdition' ? '1ª ed.' : it.variant !== 'normal' ? VARIANTS[it.variant] || '' : ''].filter(Boolean).join(' · ');
+  return `<button class="crow" data-item="${esc(it.id)}">${imgTag(it.img, 'cimg', 'low', it.name)}
+    <span class="t"><b>${esc(it.name)}</b><span>${esc(setNameOf(it))} · ${esc(it.n)}${flags ? ' · ' + esc(flags) : ''}</span></span>
+    <span class="r">${(it.qty || 1) > 1 && !it.list ? `<b>×${it.qty}</b>` : ''}<span>${v != null ? money(v) : ''}</span></span></button>`;
+}
+/* Ultime carte entrate, in cima alla collezione quando non si cerca niente. */
+function recentHtml() {
+  const list = owned().slice().sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)).slice(0, 12);
+  if (list.length < 3) return '';
+  return `<div class="recent"><p class="hint"><b>Ultime entrate</b></p><div class="recent-row">${list.map((it) => `<button class="rc" data-item="${esc(it.id)}">${imgTag(it.img, 'cimg', 'low', it.name)}</button>`).join('')}</div></div>`;
+}
 let colObserver = null;
 function renderCollection() {
   document.querySelectorAll('#col-kind button').forEach((b) => b.classList.toggle('on', b.dataset.k === colKind));
@@ -668,7 +736,13 @@ function renderCollection() {
   const list = colList();
   const total = owned().length;
   const shown = list.slice(0, colLimit);
-  $('col-grid').innerHTML = shown.map((it) => tileHtml(it)).join('');
+  const asList = colView === 'list';
+  $('col-grid').classList.toggle('list', asList);
+  $('col-view').hidden = false;
+  $('col-view').textContent = asList ? 'Griglia' : 'Elenco';
+  $('col-grid').innerHTML = shown.map((it) => (asList ? rowHtml(it) : tileHtml(it))).join('');
+  const filtered = !!$('col-q').value.trim() || ['lang', 'set', 'category', 'rarity', 'place', 'dupes', 'trade'].some((k) => colF[k]);
+  $('col-recent').innerHTML = !filtered ? recentHtml() : '';
   const empty = $('col-empty');
   const q = $('col-q').value.trim();
   if (!total) {
@@ -1454,6 +1528,9 @@ async function bulkAdd(c, setId, opts = {}) {
   if (opts.quiet) return { c, setId, variant, item: r.item, merged: r.merged };
   rz.last = { id: r.item.id, merged: r.merged };
   $('bz-last').innerHTML = flashHtml(c, setId, variant, r, 'bz-undo');
+  const fl = $('bz-last').firstElementChild;
+  if (fl) fl.classList.add('added');
+  if (navigator.vibrate) navigator.vibrate(30);
   $('bz-in').value = '';
   bulkMsg('');
   renderBulk();
@@ -1569,9 +1646,82 @@ function bindBulk() {
 
 /* ================= FOTO (Fase 4) =================
    Fotocamera dentro l'app: si scatta, Claude legge quello che è stampato (funzione «pokemon-scan» su DR HUB),
-   poi ogni carta passa dalla stessa ricerca della Rinfusa. Prima Haiku (economico); se qualcosa non torna, Sonnet.
+   poi ogni carta passa dalla stessa ricerca della Rinfusa. Haiku legge; se un numero non torna, rilegge la parte bassa della carta ingrandita.
    Le carte sicure entrano subito nel lotto; le altre restano sotto da scegliere con un tocco. */
-const cam = { stream: null, starting: false, pending: 0, blocks: [], lastAdded: [], mode: pref('phMode', 'free') };
+const cam = { stream: null, starting: false, pending: 0, blocks: [], lastAdded: [], mode: pref('phMode', 'free'), queue: [] };
+/* ===== Foto senza rete =====
+   Se manca la connessione la foto resta in coda sul telefono (anche chiudendo l'app) e parte da sola quando la rete torna. */
+const isNetError = (e) => !navigator.onLine || /fetch|network|send a request|load failed|timeout/i.test(String((e && e.message) || e));
+async function loadPhQueue() {
+  await stateReady;
+  const q = idb ? await idbGet('kv', 'phQueue') : null;
+  cam.queue = Array.isArray(q) ? q : [];
+  runPhQueue();
+}
+function savePhQueue() { if (idb) idbPut('kv', 'phQueue', cam.queue); }
+function enqueuePhoto(b64, rev) {
+  cam.queue.push({ b64, rev: !!rev, fonte: cam.fonte || '', mode: cam.mode, at: Date.now() });
+  savePhQueue();
+  toast(`Senza rete: foto in coda (${cam.queue.length}). Parte da sola quando torna la connessione.`);
+  if (screen === 'add') renderPhoto();
+}
+let queueBusy = false;
+async function runPhQueue() {
+  if (queueBusy || !cam.queue.length || !navigator.onLine || !cloudUser) return;
+  queueBusy = true;
+  try {
+    while (cam.queue.length && navigator.onLine) {
+      const j = cam.queue[0];
+      cam.fonte = `${j.fonte} (dalla coda)`;
+      const done = await shoot(j.b64, null, { queued: true, rev: j.rev });
+      if (!done) break;
+      cam.queue.shift();
+      savePhQueue();
+    }
+  } finally {
+    queueBusy = false;
+    if (screen === 'add') renderPhoto();
+  }
+}
+window.addEventListener('online', () => setTimeout(runPhQueue, 1500));
+/* ===== Scatto automatico =====
+   Ogni quarto di secondo si guarda una versione minuscola dell'inquadratura (40×30, in grigi):
+   quando resta ferma per circa un secondo ed è diversa dall'ultima foto scattata, si scatta da soli.
+   Le inquadrature senza carte (il tavolo vuoto) si ricordano e non si fotografano di nuovo. */
+const auto = { on: pref('phAuto', false), timer: null, prev: null, still: 0, last: null, empty: [], until: 0 };
+const AUTO_MOVE = 3.5, AUTO_NEW = 10, AUTO_STILL = 4;
+function autoSample(v) {
+  const c = auto.cv || (auto.cv = document.createElement('canvas'));
+  c.width = 40; c.height = 30;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(v, 0, 0, 40, 30);
+  const d = g.getImageData(0, 0, 40, 30).data, out = new Uint8Array(1200);
+  for (let i = 0; i < 1200; i++) out[i] = (d[i * 4] * 3 + d[i * 4 + 1] * 6 + d[i * 4 + 2]) / 10;
+  return out;
+}
+function frameDiff(a, b) { let t = 0; for (let i = 0; i < a.length; i++) t += Math.abs(a[i] - b[i]); return t / a.length; }
+/* Decide se scattare dato un nuovo campione (separata per poterla provare senza fotocamera). */
+function autoStep(f, now) {
+  const m = auto.prev ? frameDiff(f, auto.prev) : 99;
+  auto.prev = f;
+  auto.still = m < AUTO_MOVE ? auto.still + 1 : 0;
+  if (auto.still < AUTO_STILL || now < auto.until) return false;
+  if (auto.last && frameDiff(f, auto.last) < AUTO_NEW) return false;
+  if (auto.empty.some((e) => frameDiff(f, e) < AUTO_NEW)) return false;
+  auto.last = f; auto.still = 0; auto.until = now + 1500;
+  return true;
+}
+function autoTick() {
+  const v = $('ph-video');
+  if (!auto.on || !photoActive() || !cam.stream || !v || !v.videoWidth || cam.pending > 2) return;
+  const f = autoSample(v);
+  if (autoStep(f, Date.now())) shootNow({ auto: f });
+}
+function autoSync() {
+  const run = auto.on && photoActive() && !!cam.stream;
+  if (run && !auto.timer) { auto.prev = null; auto.still = 0; auto.timer = setInterval(autoTick, 250); }
+  if (!run && auto.timer) { clearInterval(auto.timer); auto.timer = null; }
+}
 const USD_EUR = 0.92; // solo per il contatore «circa … €»
 function scanStats() {
   const month = localDate().slice(0, 7);
@@ -1604,6 +1754,7 @@ async function camStart() {
     v.srcObject = st;
     await v.play().catch(() => {});
     $('ph-cam').classList.remove('nocam');
+    autoSync();
   } catch (e) {
     $('ph-cam').classList.add('nocam');
     $('ph-msg').innerHTML = `<p class="hint">${e && e.name === 'NotAllowedError' ? 'Chrome non ha il permesso della fotocamera: concedilo dal lucchetto accanto all\'indirizzo, oppure usa «Dalla galleria».' : 'Fotocamera non disponibile: usa «Dalla galleria».'}</p>`;
@@ -1611,6 +1762,7 @@ async function camStart() {
 }
 function camStop() {
   if (cam.stream) { cam.stream.getTracks().forEach((t) => t.stop()); cam.stream = null; }
+  autoSync();
   const v = $('ph-video');
   if (v) v.srcObject = null;
 }
@@ -1630,7 +1782,7 @@ function renderPhoto() {
       <div class="ph-cam" id="ph-cam"><video id="ph-video" playsinline muted autoplay></video><div class="ph-frame"></div><div class="ph-grid" id="ph-grid">${'<i></i>'.repeat(9)}</div>
         <div class="ph-busy" id="ph-busy" hidden></div></div>
       <div class="ph-bar">
-        <div class="ph-side"><button class="btn ghost rev-btn" id="ph-rev" aria-label="Le carte della prossima foto sono Reverse">R</button></div>
+        <div class="ph-side"><button class="btn ghost rev-btn" id="ph-rev" aria-label="Le carte della prossima foto sono Reverse">R</button><button class="btn ghost auto-btn" id="ph-auto" aria-label="Scatto automatico">Auto</button></div>
         <button class="shutter" id="ph-shot" aria-label="Scatta"></button>
         <div class="ph-side right"><label class="btn ghost small ph-file">Dalla galleria<input type="file" id="ph-file" accept="image/*" hidden></label></div>
       </div>
@@ -1640,6 +1792,8 @@ function renderPhoto() {
       <div id="ph-sess"></div>`;
   }
   $('ph-rev').classList.toggle('on', rz.rev);
+  $('ph-auto').classList.toggle('on', auto.on);
+  $('ph-cam').classList.toggle('auto', auto.on);
   const album = cam.mode === 'album';
   for (const b of $('ph-mode').querySelectorAll('button')) b.classList.toggle('on', b.dataset.pm === cam.mode);
   $('ph-cam').classList.toggle('album', album);
@@ -1648,7 +1802,8 @@ function renderPhoto() {
   busy.hidden = !cam.pending;
   busy.textContent = cam.pending ? (cam.pending === 1 ? (album ? 'Leggo la pagina…' : 'Leggo la foto…') : `Leggo ${cam.pending} foto…`) : '';
   if (!cloudUser) $('ph-msg').innerHTML = '<p class="hint">Per leggere le foto serve l\'accesso: Altro → Collezione online.</p>';
-  else if ($('ph-msg').dataset.login) { $('ph-msg').innerHTML = ''; }
+  else if (cam.queue.length) $('ph-msg').innerHTML = `<p class="hint ph-queue"><b>In coda senza rete: ${cam.queue.length} ${cam.queue.length === 1 ? 'foto' : 'foto'}</b> · partono da sole quando torna la connessione.</p>`;
+  else if ($('ph-msg').dataset.login || $('ph-msg').querySelector('.ph-queue')) { $('ph-msg').innerHTML = ''; }
   $('ph-msg').dataset.login = cloudUser ? '' : '1';
   $('ph-last').innerHTML = cam.lastAdded.length ? `<div class="ph-found">${cam.lastAdded.map((a) => flashHtml(a.c, a.setId, a.variant, a, 'ph:' + a.item.id)).join('')}</div>` : '';
   $('ph-res').innerHTML = (cam.blocks.length > 1 ? `<div class="row ph-dropall"><button class="btn ghost small" id="ph-dropall">Togli tutte (${cam.blocks.length})</button></div>` : '') + cam.blocks.map((b, k) => b.dup
@@ -1660,10 +1815,11 @@ function renderPhoto() {
     ? '<p class="hint">Fai combaciare le 9 tasche della pagina con i 9 riquadri e tocca il pulsante rosso. Tieni il telefono parallelo alla pagina ed evita i riflessi. Da «Dalla galleria»: la pagina deve riempire tutta la foto.</p>'
     : '<p class="hint">Inquadra una o più carte con il bordo in basso ben leggibile e tocca il pulsante rosso, oppure direttamente l\'inquadratura. Le carte tagliate dal bordo della foto non vengono lette. Puoi scattare la foto dopo anche mentre legge.</p>';
   if (photoActive()) camStart();
+  autoSync();
 }
-async function scanCall(b64, modello) {
+async function scanCall(b64, modello, modo) {
   if (!sb || !cloudUser) throw new Error('login');
-  const body = Array.isArray(b64) ? { immagini: b64, modo: 'album', modello: 'veloce', fonte: cam.fonte || '' } : { immagine: b64, modello, fonte: cam.fonte || '' };
+  const body = Array.isArray(b64) ? { immagini: b64, modo: modo || 'album', modello: 'veloce', fonte: cam.fonte || '' } : { immagine: b64, modello, fonte: cam.fonte || '' };
   const { data, error } = await sb.functions.invoke('pokemon-scan', { body });
   if (data && data.costo) addScanCost(data.costo);
   if (error || !data || !data.ok) throw new Error((data && data.error) || (error && error.message) || 'errore');
@@ -1681,12 +1837,13 @@ function readQueries(x) {
 const readLabel = (x) => [x.nome, x.promo || [x.codice, x.numero && x.totale ? `${x.numero}/${x.totale}` : x.numero].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '?';
 /* Il catalogo conferma la lettura? Stesso nome (se letto) e stesso totale dell'espansione (se letto).
    Serve a non far entrare una carta sbagliata quando Claude legge male il codice (es. «SCR» inventato). */
-function readMatches(x, c, setId) {
+function readMatches(x, c, setId, codeSets) {
   if (x.nome) {
     const a = normName(x.nome), b = normName(c.name);
     if (!sameName(a, b)) return false;
   }
-  if (x.totale && !x.promo) {
+  // Il totale letto deve tornare, salvo quando il codice dell'espansione la indica già (il totale è spesso letto male: «/030» per «/128»).
+  if (x.totale && !x.promo && !(codeSets && codeSets.includes(setId))) {
     const s = setInfo(setId) || {}, t = parseInt(String(x.totale).replace(/\D/g, ''), 10);
     if (t && s.official !== t && s.total !== t) return false;
   }
@@ -1732,19 +1889,36 @@ async function promoByName(x) {
   if (x.sicura && same.length === 1) return { one: { c: same[0].c, setId: read }, ok: true };
   return found.length ? { many: [...same, ...found.filter((f) => f.s.id !== read)].slice(0, 30) } : null;
 }
+/* Ultimi controlli prima che una carta entri da sola. Diventa una scelta se:
+   · esiste la Classica del 30° con lo stesso numero stampato (Charizard 4/102 del Set Base e quello Classico);
+   · la lettura è incerta, il numero non è confermato dal codice e un'altra espansione con lo stesso totale ha un Pokémon
+     con lo stesso nome (Deino «094/128»: c'è in Draghi Supremi, ma il vero è il Deino 097 del 30° Anniversario). */
+async function checkOk(x, r, codeSets) {
+  const one = { c: r.one.c, s: setInfo(r.one.setId) || { id: r.one.setId, name: r.one.setId } };
+  if (!x.classica && r.one.setId !== CLASSIC_SET && x.numero && x.totale) {
+    const twin = await classicByNumber(x.numero, x.totale).catch(() => []);
+    if (twin.length) return { many: [one, ...twin] };
+  }
+  if (!x.sicura && !x.promo && x.totale && !codeSets.includes(r.one.setId)) {
+    const alt = await byNameInSet({ ...x, codice: null }).catch(() => null);
+    const others = ((alt && (alt.many || (alt.one ? [{ c: alt.one.c, s: setInfo(alt.one.setId) || { id: alt.one.setId } }] : []))) || []).filter((m) => m.s.id !== r.one.setId);
+    if (others.length) return { many: [one, ...others] };
+  }
+  return { ...r, ok: true };
+}
 /* → { one, ok } (ok = confermata dal catalogo) · { many } · { none } */
 async function resolveRead(x) {
   if (x.lingua === 'ja') return { none: 'Carta giapponese: per ora si aggiunge da «Per espansione».' };
   if (x.classica) { const r = await classicRead(x).catch(() => null); if (r) return r; }
   let best = null, wrong = null;
+  const codes = x.codice ? await loadCodes().catch(() => null) : null;
+  const codeSets = (codes && codes.get(String(x.codice).toUpperCase())) || [];
   for (const q of readQueries(x)) {
     let r;
     try { r = await resolveCard(q, { name: x.nome, num: x.numero }); } catch (e) { r = null; }
     if (!r) continue;
     if (r.one) {
-      const twin = !x.classica && r.one.setId !== CLASSIC_SET && x.numero && x.totale ? await classicByNumber(x.numero, x.totale).catch(() => []) : [];
-      if (twin.length && readMatches(x, r.one.c, r.one.setId)) return { many: [{ c: r.one.c, s: setInfo(r.one.setId) || { id: r.one.setId, name: r.one.setId } }, ...twin] };
-      if (readMatches(x, r.one.c, r.one.setId)) return { ...r, ok: true };
+      if (readMatches(x, r.one.c, r.one.setId, codeSets)) return checkOk(x, r, codeSets);
       // Numero trovato ma nome diverso: vale solo se non c'è niente di meglio (per esempio le carte con quel nome).
       if (!wrong) wrong = { many: [{ c: r.one.c, s: setInfo(r.one.setId) || { id: r.one.setId, name: r.one.setId } }] };
       continue;
@@ -1753,31 +1927,95 @@ async function resolveRead(x) {
     else if (!best) best = r;
   }
   const inSet = (await byNameInSet(x).catch(() => null)) || (await promoByName(x).catch(() => null));
-  if (inSet && inSet.one) return inSet;
+  if (inSet && inSet.one) return checkOk(x, inSet, codeSets);
   // Le scelte con lo stesso nome nell'espansione letta valgono più di quelle trovate solo per numero.
   if (inSet && inSet.many) best = inSet;
   return best || wrong || { none: 'Non trovata nel catalogo.' };
 }
-async function shoot(b64) {
+/* Ritaglio di una zona (in pixel) di un'immagine, come JPEG base64: lato lungo al massimo 1400 px, almeno 900 (i numeri piccoli si ingrandiscono). */
+function cropB64(src, x, y, w, h) {
+  const W = src.width || src.videoWidth, H = src.height || src.videoHeight;
+  const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(W, x + w), y1 = Math.min(H, y + h);
+  const ww = x1 - x0, hh = y1 - y0;
+  if (ww < 20 || hh < 10) return null;
+  const k = Math.min(1400 / Math.max(ww, hh), Math.max(1, 900 / Math.max(ww, hh)));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(ww * k); cv.height = Math.round(hh * k);
+  cv.getContext('2d').drawImage(src, x0, y0, ww, hh, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.9).split(',')[1];
+}
+/* La parte bassa di una carta (dove sono codice, numero e totale), per la seconda lettura.
+   Foto libera: dal «riquadro» che Claude dà per ogni carta. Pagina dell'album: dalla tasca. */
+function zoomFree(src) {
+  const W = src.width, H = src.height;
+  return (x) => {
+    const q = x.riquadro;
+    if (!q || q[2] <= q[0] || q[3] <= q[1]) return null;
+    const l = (q[0] / 100) * W, t = (q[1] / 100) * H, r = (q[2] / 100) * W, b = (q[3] / 100) * H, cw = r - l, ch = b - t;
+    return cropB64(src, l - cw * 0.05, t + ch * 0.62, cw * 1.1, ch * 0.48);
+  };
+}
+function zoomAlbum(src, rect) {
+  const W = src.width || src.videoWidth, H = src.height || src.videoHeight, cw = (rect.w * W) / 3, ch = (rect.h * H) / 3;
+  return (x) => {
+    const p = Number(x.tasca);
+    if (!(p >= 1 && p <= 9)) return null;
+    const r = Math.floor((p - 1) / 3), c = (p - 1) % 3;
+    return cropB64(src, rect.x * W + (c - 0.05) * cw, rect.y * H + (r + 0.62) * ch, cw * 1.1, ch * 0.56);
+  };
+}
+/* Un fotogramma del video copiato su una tela (il video intanto va avanti). */
+function snapVideo(v) {
+  const cv = document.createElement('canvas');
+  cv.width = v.videoWidth; cv.height = v.videoHeight;
+  cv.getContext('2d').drawImage(v, 0, 0);
+  return cv;
+}
+/* Legge una foto e fa entrare le carte. Ritorna false solo se la foto non è partita per la rete (resta in coda). */
+async function shoot(b64, zoom, opts = {}) {
   const album = Array.isArray(b64);
+  const rev = opts.queued ? opts.rev : rz.rev;
+  if (!opts.queued) rz.rev = false;
+  if (!opts.queued && !navigator.onLine && cloudUser) { enqueuePhoto(b64, rev); return true; }
   cam.pending++; countScan(); renderPhoto();
-  const rev = rz.rev; rz.rev = false;
+  let sent = true;
   try {
     let read = await scanCall(b64, 'veloce');
     let res = await Promise.all(read.map((x) => resolveRead(x)));
-    // Sonnet (20 volte più caro) solo con 1–2 carte e un numero letto che il catalogo non conferma.
-    // Con 3 o più carte (e nelle pagine dell'album) le carte non confermate vanno subito in «Da scegliere».
-    // Le carte confermate entrano anche se Haiku si diceva incerto; senza numero si sceglie per nome, senza Sonnet.
-    const doubt = (L, R) => L.some((x, k) => hasNumber(x) && !R[k].ok);
-    if (!album && read.length < 3 && (!read.length || doubt(read, res))) {
-      try {
-        const read2 = await scanCall(b64, 'preciso');
-        const res2 = await Promise.all(read2.map((x) => resolveRead(x)));
-        const good = (R) => R.filter((r) => r.ok).length;
-        if (read2.length && (good(res2) > good(res) || (good(res2) === good(res) && read2.length > read.length))) { read = read2; res = res2; }
-      } catch (e) { /* resta la lettura di Haiku */ }
+    // Seconda lettura, al posto di Sonnet (20 volte più caro e, nelle prove, non più bravo):
+    // la parte bassa delle carte non confermate, ritagliata a piena risoluzione dalla foto, torna a Haiku in una sola richiesta.
+    if (zoom && read.length) {
+      const anyOk = res.some((r) => r.one && r.ok), want = [];
+      for (let k = 0; k < read.length && want.length < 9; k++) {
+        if (res[k].ok) continue;
+        if (!album && read.length > 1 && anyOk && !hasNumber(read[k])) continue; // pezzo della carta vicina
+        const z = zoom(read[k]);
+        if (z) want.push([k, z]);
+      }
+      if (want.length) {
+        try {
+          const nums = await scanCall(want.map((w) => w[1]), 'veloce', 'numeri');
+          await Promise.all(nums.map(async (y) => {
+            const w = want[(Number(y.ritaglio) || 0) - 1];
+            if (!w) return;
+            const k = w[0], x2 = { ...read[k], sicura: y.sicura === true };
+            if (y.promo) { x2.promo = y.promo; if (!y.totale) x2.totale = null; }
+            else if (y.numero) { x2.numero = y.numero; if (y.totale) { x2.totale = y.totale; x2.promo = null; } }
+            if (y.codice) x2.codice = y.codice;
+            const r2 = await resolveRead(x2).catch(() => null);
+            if (!r2) return;
+            const size = (r) => (r.one ? 1 : r.many ? r.many.length : 1e9);
+            if (r2.ok || (!res[k].ok && size(r2) < size(res[k]))) { read[k] = x2; res[k] = r2; }
+          }));
+        } catch (e) { /* resta la prima lettura */ }
+      }
     }
-    if (!read.length) { toast(album ? 'Nella pagina non vedo carte leggibili: fai combaciare le tasche con i riquadri.' : 'Nella foto non vedo carte leggibili: avvicinati al bordo in basso.'); return; }
+    if (!read.length) {
+      // Scatto automatico: questa inquadratura è vuota (il tavolo, la mano…), non va rifotografata.
+      if (opts.auto) { auto.empty.push(opts.auto); if (auto.empty.length > 6) auto.empty.shift(); return true; }
+      toast(album ? 'Nella pagina non vedo carte leggibili: fai combaciare le tasche con i riquadri.' : 'Nella foto non vedo carte leggibili: avvicinati al bordo in basso.');
+      return true;
+    }
     const added = [];
     // Una carta già entrata in questo lotto non rientra da sola: spesso è la riga sopra o sotto vista in due foto.
     const inPile = new Set(rz.session.map((e) => e.setId + '|' + normNum(e.n)));
@@ -1795,7 +2033,13 @@ async function shoot(b64) {
     if (added.length && navigator.vibrate) navigator.vibrate(30);
     cam.reveal = added.length > 0 || cam.blocks.length > 0;
   } catch (e) {
-    toast(e.message === 'login' ? 'Per leggere le foto serve l\'accesso (Altro → Collezione online).' : 'Non sono riuscito a leggere la foto: controlla la connessione e riprova.');
+    if (e.message !== 'login' && isNetError(e)) {
+      sent = false;
+      if (!opts.queued) enqueuePhoto(b64, rev);
+    } else {
+      if (e.message !== 'login') reportError('Foto: ' + e.message, e.stack, cam.fonte);
+      toast(e.message === 'login' ? 'Per leggere le foto serve l\'accesso (Altro → Collezione online).' : 'Non sono riuscito a leggere la foto: riprova.');
+    }
   } finally {
     cam.pending--;
     if (screen === 'add') renderPhoto();
@@ -1806,6 +2050,8 @@ async function shoot(b64) {
     }
     renderScanStats();
   }
+  if (sent && !opts.queued && cam.queue.length) setTimeout(runPhQueue, 500);
+  return sent;
 }
 /* Pagina dell'album 3×3: la foto si taglia in 9 tasche, ognuna inviata a buona risoluzione
    (Claude rimpicciolisce ogni immagine sopra ~1.500 px: con 9 carte in una foto sola i numeri diventano illeggibili).
@@ -1848,12 +2094,12 @@ async function fullPhoto(v) {
     return bmp;
   } catch (e) { return null; }
 }
-async function shootAlbum() {
+async function shootAlbum(opts = {}) {
   const v = $('ph-video');
   const g = gridInVideo();
   const cv = $('ph-cam'); cv.classList.remove('flashed'); void cv.offsetWidth; cv.classList.add('flashed');
   cam.pending++; renderPhoto();
-  let crops;
+  let crops, src, rect;
   try {
     const bmp = await fullPhoto(v);
     if (bmp) {
@@ -1861,41 +2107,46 @@ async function shootAlbum() {
       const ar = v.videoWidth / v.videoHeight;
       let W = bmp.width, H = bmp.height, X = 0, Y = 0;
       if (W / H > ar) { W = H * ar; X = (bmp.width - W) / 2; } else { H = W / ar; Y = (bmp.height - H) / 2; }
-      crops = albumCrops(bmp, bmp.width, bmp.height, { x: (X + g.x * W) / bmp.width, y: (Y + g.y * H) / bmp.height, w: (g.w * W) / bmp.width, h: (g.h * H) / bmp.height });
+      rect = { x: (X + g.x * W) / bmp.width, y: (Y + g.y * H) / bmp.height, w: (g.w * W) / bmp.width, h: (g.h * H) / bmp.height };
+      src = bmp;
       cam.fonte = `foto ${bmp.width}x${bmp.height}, video ${v.videoWidth}x${v.videoHeight}`;
-      bmp.close && bmp.close();
-    } else { crops = albumCrops(v, v.videoWidth, v.videoHeight, g); cam.fonte = `video ${v.videoWidth}x${v.videoHeight}`; }
+    } else { src = snapVideo(v); rect = g; cam.fonte = `video ${v.videoWidth}x${v.videoHeight}`; }
+    crops = albumCrops(src, src.width, src.height, rect);
   } finally { cam.pending--; }
-  shoot(crops);
+  // La foto intera resta in memoria fino alla fine della lettura: serve alla seconda lettura dei numeri.
+  return shoot(crops, zoomAlbum(src, rect), opts).finally(() => { if (src.close) src.close(); });
 }
-function shootNow() {
+function shootNow(opts = {}) {
   const v = $('ph-video');
-  if (!cam.stream || !v.videoWidth) { $('ph-file').click(); return; }
-  if (cam.mode === 'album') { shootAlbum(); return; }
+  if (!cam.stream || !v.videoWidth) { if (!opts.auto) $('ph-file').click(); return; }
+  if (cam.mode === 'album') return shootAlbum(opts);
   const g = gridInVideo($('ph-cam'));
   const x = Math.max(0, g.x) * v.videoWidth, y = Math.max(0, g.y) * v.videoHeight;
   const w = Math.min(1, g.x + g.w) * v.videoWidth - x, h = Math.min(1, g.y + g.h) * v.videoHeight - y;
-  const k = Math.min(1, 2400 / Math.max(w, h));
+  // La parte visibile a piena risoluzione resta per la seconda lettura; a Claude va una copia da 2400 px.
   const c2 = document.createElement('canvas');
-  c2.width = Math.round(w * k); c2.height = Math.round(h * k);
+  c2.width = Math.round(w); c2.height = Math.round(h);
   c2.getContext('2d').drawImage(v, x, y, w, h, 0, 0, c2.width, c2.height);
-  const b64 = c2.toDataURL('image/jpeg', 0.85).split(',')[1];
+  const b64 = toJpeg(c2, c2.width, c2.height);
   cam.fonte = `inquadratura ${Math.round(w)}x${Math.round(h)} di ${v.videoWidth}x${v.videoHeight}`;
   const cv = $('ph-cam'); cv.classList.remove('flashed'); void cv.offsetWidth; cv.classList.add('flashed');
-  shoot(b64);
+  return shoot(b64, zoomFree(c2), opts);
 }
 async function shootFile(f) {
   if (!f) return;
   try {
     const bmp = await createImageBitmap(f);
     // Pagina dell'album dalla galleria: la pagina riempie la foto (si lascia solo un bordino del 2%).
-    const b64 = cam.mode === 'album' ? albumCrops(bmp, bmp.width, bmp.height, { x: 0.02, y: 0.02, w: 0.96, h: 0.96 }) : toJpeg(bmp, bmp.width, bmp.height);
+    const rect = { x: 0.02, y: 0.02, w: 0.96, h: 0.96 };
+    const b64 = cam.mode === 'album' ? albumCrops(bmp, bmp.width, bmp.height, rect) : toJpeg(bmp, bmp.width, bmp.height);
     cam.fonte = `galleria ${bmp.width}x${bmp.height}`;
+    await shoot(b64, cam.mode === 'album' ? zoomAlbum(bmp, rect) : zoomFree(bmp));
     bmp.close && bmp.close();
-    shoot(b64);
   } catch (e) { toast('Non riesco ad aprire questa foto.'); }
 }
 function bindPhoto() {
+  loadPhQueue();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') runPhQueue(); });
   const box = $('add-photo');
   box.addEventListener('change', (e) => { if (e.target.id === 'ph-file') { shootFile(e.target.files[0]); e.target.value = ''; } });
   box.addEventListener('click', async (e) => {
@@ -1946,6 +2197,11 @@ function bindPhoto() {
     const id = e.target.closest('button') && e.target.closest('button').id;
     if (id === 'ph-shot' || (e.target.closest('#ph-cam') && cam.stream)) shootNow();
     else if (id === 'ph-rev') { rz.rev = !rz.rev; renderPhoto(); }
+    else if (id === 'ph-auto') {
+      auto.on = !auto.on; setPref('phAuto', auto.on); auto.last = null; auto.empty = [];
+      toast(auto.on ? 'Scatto automatico: tieni ferma la carta un secondo e scatta da solo.' : 'Scatto automatico spento.');
+      renderPhoto();
+    }
     else if (id === 'ph-end') openBulkSummary();
   });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (photoActive()) camStart(); } else camStop(); });
@@ -2005,6 +2261,9 @@ function sealedList() {
 }
 function renderSealedList() {
   const list = sealedList();
+  $('col-grid').classList.remove('list');
+  $('col-view').hidden = true;
+  $('col-recent').innerHTML = '';
   $('col-grid').innerHTML = list.map(sealedTileHtml).join('');
   $('col-more').innerHTML = '';
   if (colObserver) colObserver.disconnect();
@@ -2482,6 +2741,12 @@ const dexName = (n) => DEX_NAMES[n - 1] || '';
 const dexPad = (n) => '#' + String(n).padStart(4, '0');
 function dexGen(n) { let g = 0; for (let i = 0; i < DEX_GEN_START.length; i++) if (n >= DEX_GEN_START[i]) g = i + 1; return g; }
 /* Carte possedute per numero di Pokédex. */
+/* Riga del Pokédex in cima alla collezione: quanti Pokémon diversi ci sono su 1.025. */
+function dexLine() {
+  const taken = [...dexOwnedMap().keys()].filter((n) => n <= DEX_TOTAL).length;
+  const pct = Math.floor((taken / DEX_TOTAL) * 100);
+  return `<button class="tot link dexline" id="tot-dex"><span class="row"><span>Pokédex</span><b>${numFmt.format(taken)} su ${numFmt.format(DEX_TOTAL)} ›</b></span><div class="bar"><i style="width:${pct}%"></i></div></button>`;
+}
 function dexOwnedMap() {
   const m = new Map();
   for (const it of owned()) {
@@ -2511,9 +2776,9 @@ function binderOf(n) {
 }
 /* Tutte le carte esistenti di un Pokémon (catalogo inglese, il più completo), dalla più recente. */
 async function dexCards(n) {
-  const list = await cached('dex:' + n, 14 * DAY, async () => {
+  const list = await cached('dex2:' + n, 14 * DAY, async () => {
     const d = await api(`en/cards?dexId=eq:${n}`);
-    return (d || []).map((c) => withClassic({ id: c.id, n: c.localId, name: c.name, img: c.image || '' }));
+    return (d || []).map((c) => withClassic({ id: c.id, n: c.localId, name: itName(c.name), img: c.image || '' }));
   });
   const dex = [n];
   const ix = await loadIndex('x');
@@ -2773,11 +3038,13 @@ function bind() {
     renderCollection();
   });
   $('col-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
+  $('col-recent').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
+  $('col-view').addEventListener('click', () => { colView = colView === 'list' ? 'grid' : 'list'; setPref('colView', colView); colLimit = 120; renderCollection(); });
   $('col-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b && b.dataset.k !== colKind) { colKind = b.dataset.k; setPref('colKind', colKind); colLimit = 120; renderCurrent(); } });
   bindSealedAdd();
   bindBulk();
   bindShops();
-  $('totals').addEventListener('click', (e) => { if (e.target.closest('#tot-sets')) showScreen('sets'); });
+  $('totals').addEventListener('click', (e) => { if (e.target.closest('#tot-sets')) showScreen('sets'); else if (e.target.closest('#tot-dex')) showScreen('dex'); });
   $('sets-back').onclick = () => showScreen('collection');
   bindPhoto();
   $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });

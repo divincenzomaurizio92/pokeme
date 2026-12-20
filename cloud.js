@@ -249,6 +249,9 @@ function initCloud() {
   sb.auth.getSession().then(async ({ data }) => {
     cloudUser = data.session ? data.session.user : null;
     if (!cloudUser) return renderCloud();
+    // Con l'accesso pronto: errori in attesa e foto in coda partono.
+    if (typeof flushErrors === 'function') flushErrors();
+    if (typeof runPhQueue === 'function') runPhQueue();
     try { if (await cloudJoin()) syncNow(); } catch (e) { setCloudStatus('error', 'La collezione online non risponde: riprovo tra poco.'); scheduleSync(15000); }
   });
   sb.auth.onAuthStateChange((event, session) => {

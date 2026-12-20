@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PokeME · prove delle letture</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; color: #141414; background: #F4F3F0; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  #sum { margin: 8px 0 12px; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  td, th { border-bottom: 1px solid #DEDCD7; padding: 5px 6px; text-align: left; vertical-align: top; font-size: 13px; }
+  .ok { color: #1F7A43; font-weight: 600; } .ko { color: #B8280A; font-weight: 700; }
+  iframe { width: 1px; height: 1px; border: 0; position: absolute; left: -10px; }
+</style>
+</head>
+<body>
+<h1>PokeME · prove delle letture</h1>
+<p>Ogni riga è una lettura vera di Claude presa dai registri, con la carta giusta. Le prove girano sull'app vera (stesso catalogo, stessa ricerca) e non toccano la collezione.</p>
+<div id="sum">Preparo l'app…</div>
+<table><thead><tr><th>Lettura</th><th>Atteso</th><th>Risultato</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<iframe id="app" src="index.html?prove=1"></iframe>
+<script>
+'use strict';
+/* r = lettura (come la manda pokemon-scan). Atteso:
+   ok: 'id'          → la carta deve entrare da sola, ed essere questa;
+   scelta: true      → non deve entrare niente da solo; con «has» le scelte devono contenere quella carta;
+   solo: ['id', …]   → se entra da sola deve essere una di queste (altrimenti scelte, va bene).
+   In più, sempre: una carta entrata da sola deve avere lo stesso nome letto. */
+const T = (nome, extra, atteso) => ({ r: { nome, lingua: 'it', sicura: true, ...extra }, ...atteso });
+const N = (num, tot) => ({ numero: num, totale: tot });
+const CASI = [
+  T('Braviary', N('116', '135'), { ok: 'bw8-116' }),
+  T('Bulbasaur', { codice: 'MEG', ...N('001', '132') }, { ok: 'me01-001' }),
+  T('Steelix', { codice: 'MEG', ...N('093', '132') }, { ok: 'me01-093' }),
+  T('Bulbasaur', N('1', '108'), { ok: 'bw5-1' }),
+  T('Manectric', { ...N('39', '109'), sicura: false }, { ok: 'ex1-39' }),
+  T('Oshawott', { codice: 'SCR', ...N('041', '189') }, { ok: 'swsh10-041' }),
+  T('Lontra', { codice: 'SIT', ...N('041', '189') }, { solo: ['swsh10-041'] }),
+  T('Mareep del Team Rocket', { codice: 'DRI', ...N('072', '182') }, { ok: 'sv10-072' }),
+  T('Hawlucha', N('127', '172'), { ok: 'swsh9-127' }),
+  T('Throh', { ...N('080', '172'), sicura: false }, { ok: 'swsh9-080' }),
+  T('Krookodile', { codice: 'SVI', ...N('117', '198') }, { ok: 'sv01-117' }),
+  T('Starly', N('117', '172'), { ok: 'swsh9-117' }),
+  T('Dewgong', { codice: 'POR', ...N('019', '088'), sicura: false }, { ok: 'me03-019' }),
+  T('Marshadow', { codice: 'MEG', ...N('080', '132') }, { ok: 'me01-080' }),
+  T('Lapras', { codice: 'OBF', ...N('045', '197') }, { ok: 'sv03-045' }),
+  T('Exeggcute', { codice: 'SSP', ...N('002', '191') }, { ok: 'sv08-002' }),
+  T('Exeggutor di Alola', { codice: '30CN', ...N('002', '128') }, { ok: '30th-002' }),
+  T('Volbeat', { codice: '30CN', ...N('003', '128'), sicura: false }, { ok: '30th-003' }),
+  T('Tropius', { codice: 'SVI', ...N('005', '128'), sicura: false }, { ok: '30th-005' }),
+  T('Cherubi', { codice: 'SVI', ...N('006', '128'), sicura: false }, { ok: '30th-006' }),
+  T('Ninetales', { ...N('011', '128'), sicura: false }, { ok: '30th-010' }),
+  T('Moltres', { ...N('011', '128'), sicura: false }, { ok: '30th-011' }),
+  T('Ho-Oh', { ...N('012', '128'), sicura: false }, { ok: '30th-012' }),
+  T('Reshiram', { ...N('016', '128'), sicura: false }, { ok: '30th-014' }),
+  T('Victini', { codice: 'SV3', ...N('009', '128'), sicura: false }, { ok: '30th-013' }),
+  T('Slowpoke', { codice: '30CA', ...N('016', '128'), sicura: false }, { ok: '30th-016' }),
+  T('Lapras', { codice: '30CA', ...N('017', '128') }, { ok: '30th-017' }),
+  T('Articuno', { codice: '30CA', ...N('018', '128') }, { ok: '30th-018' }),
+  T('Kyogre', { codice: '30C', ...N('019', '129') }, { ok: '30th-019' }),
+  T('Palkia', { codice: '30C', ...N('020', '128') }, { ok: '30th-020' }),
+  T('Wishiwashi', { codice: '30C', ...N('032', '128') }, { ok: '30th-022' }),
+  T('Wishiwashi', { codice: '30CA', ...N('018', '128'), sicura: false }, { ok: '30th-022' }),
+  T('Pikachu', { codice: '30C', ...N('023', '128') }, { ok: '30th-023' }),
+  T('Pikachu', { codice: '30C', ...N('028', '128'), sicura: false }, { ok: '30th-028' }),
+  T('Pikachu', { codice: '30C', ...N('031', '030'), sicura: false }, { ok: '30th-031' }),
+  T('Pikachu', { codice: 'SV8', ...N('026', '030'), sicura: false }, { solo: ['30th-026'] }),
+  T('Zapdos', N('055', '129'), { solo: ['30th-055'] }),
+  T('Zekrom', N('056', '128'), { ok: '30th-056' }),
+  T('Zeraora', N('057', '128'), { ok: '30th-057' }),
+  T('Toxel', N('058', '128'), { ok: '30th-058' }),
+  T('Toxtricity', N('059', '128'), { ok: '30th-059' }),
+  T('Toxtricity', N('060', '128'), { ok: '30th-060' }),
+  T('Mew', N('065', '128'), { ok: '30th-065' }),
+  T('Mew ex', N('066', '128'), { ok: '30th-066' }),
+  T('Marill', N('067', '128'), { ok: '30th-067' }),
+  T('Espeon ex', { ...N('067', '128'), sicura: false }, { solo: [] }),
+  T('Unown', { codice: 'MEW', ...N('072', '128') }, { ok: '30th-072' }),
+  T('Drifloon', { codice: 'MEW', ...N('073', '128') }, { ok: '30th-073' }),
+  T('Cresselia', { codice: 'MEW', ...N('074', '128') }, { ok: '30th-074' }),
+  T('Chandelure', { codice: 'MEW', ...N('075', '128') }, { ok: '30th-075' }),
+  T('Xerneas', { codice: 'MEW', ...N('076', '128') }, { ok: '30th-076' }),
+  T('Comfey', { codice: 'MEW', ...N('077', '128') }, { ok: '30th-077' }),
+  T('Cosmoem', { ...N('076', '128'), sicura: false }, { solo: ['30th-079'] }),
+  T('Gengar ex', { codice: 'MEG', ...N('009', '120'), sicura: false }, { solo: ['30th-090'] }),
+  T('Umbreon', { codice: 'MEG', ...N('091', '128') }, { ok: '30th-091' }),
+  T('Umbreon ex', { codice: 'MEG', ...N('092', '128') }, { ok: '30th-092' }),
+  T('Murkrow', { codice: 'MEG', ...N('093', '128') }, { ok: '30th-093' }),
+  T('Scraggy', { codice: 'MEG', ...N('094', '128') }, { ok: '30th-094' }),
+  T('Zorua', { codice: 'MEG', ...N('095', '128') }, { ok: '30th-095' }),
+  T('Deino', { codice: 'MEG', ...N('094', '128'), sicura: false }, { scelta: true, has: '30th-097' }),
+  T('Gengar ex', { codice: 'MEW', ...N('090', '128') }, { ok: '30th-090' }),
+  T('Deino', N('097', '128'), { ok: '30th-097' }),
+  T('Zweilous', N('098', '128'), { ok: '30th-098' }),
+  // Collezione Classica: numero originale stampato
+  T('Pikachu', N('58', '102'), { scelta: true, has: '30th-c-014' }),
+  T('Pikachu', { ...N('58', '102'), classica: true }, { ok: '30th-c-014' }),
+  T('Metagross δ Specie Delta', { ...N('11', '113'), classica: true }, { ok: '30th-c-003' }),
+  T('Mew VMAX', { codice: 'EVS', ...N('114', '264') }, { scelta: true, has: '30th-c-026' }),
+  T('Palkia LIV.X', { ...N('106', '106'), classica: true }, { ok: '30th-c-022' }),
+  T('Magikarp', { codice: 'PAL', ...N('203', '193'), classica: true }, { ok: '30th-c-030' }),
+  T('Charizard', N('4', '102'), { scelta: true, has: '30th-c-001' }),
+  T('Charizard', { ...N('4', '102'), classica: true }, { ok: '30th-c-001' }),
+  // Promo
+  T('Zapdos', { codice: 'MEP', promo: 'MEP098' }, { ok: 'mep-098' }),
+  T('Moltres', { codice: 'MEP', promo: 'MEP 096' }, { ok: 'mep-096' }),
+  T('Articuno', { promo: 'MEP 097' }, { ok: 'mep-097' }),
+  T('Articuno', { promo: 'SVP 085', sicura: false }, { scelta: true, has: 'mep-097' }),
+  T('Lucario', { codice: 'MEP', promo: 'MEP 056', sicura: false }, { scelta: true, has: 'mep-095' }),
+  T('Exeggutor di Alola', { codice: 'SVP', promo: 'SVP 004', sicura: false }, { scelta: true, has: 'mep-094' }),
+];
+
+const normName = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+const rows = document.getElementById('rows'), sum = document.getElementById('sum');
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const label = (r) => [r.nome, r.promo || [r.codice, r.numero && r.totale ? `${r.numero}/${r.totale}` : r.numero].filter(Boolean).join(' '), r.classica ? 'classica' : '', r.sicura ? '' : 'incerta'].filter(Boolean).join(' · ');
+const want = (c) => (c.ok ? `entra ${c.ok}` : c.scelta ? `si sceglie${c.has ? ' (con ' + c.has + ')' : ''}` : c.solo.length ? `scelta, o ${c.solo.join(', ')}` : 'scelta');
+
+async function run() {
+  const w = document.getElementById('app').contentWindow;
+  for (let i = 0; i < 100 && !(w.resolveRead && w.loadIndex); i++) await new Promise((r) => setTimeout(r, 100));
+  if (!w.resolveRead) { sum.textContent = 'L\'app non si è caricata.'; return; }
+  await w.loadIndex('x');
+  let ok = 0;
+  const fails = [];
+  for (const c of CASI) {
+    let res, err = '';
+    try { res = await w.resolveRead(c.r); } catch (e) { err = String(e); res = {}; }
+    const auto = res.one && res.ok ? res.one.c : null;
+    const scelte = res.many ? res.many.map((m) => m.c.id) : res.one ? [res.one.c.id] : [];
+    let pass;
+    if (c.ok) pass = !!auto && auto.id === c.ok;
+    else if (c.scelta) pass = !auto && (!c.has || scelte.includes(c.has));
+    else pass = !auto || c.solo.includes(auto.id);
+    // Regola generale: niente carta entrata da sola con un nome diverso da quello letto.
+    if (auto && !c.r.classica && !w.sameName(normName(c.r.nome), normName(auto.name)) && !(c.ok && auto.id === c.ok)) pass = false;
+    const got = err ? 'errore: ' + err : auto ? `entra ${auto.id} (${auto.name})` : scelte.length ? `${scelte.length} scelte: ${scelte.slice(0, 4).join(', ')}${scelte.length > 4 ? '…' : ''}` : (res.none || 'niente');
+    if (pass) ok++; else fails.push(label(c.r) + ' → ' + got);
+    rows.insertAdjacentHTML('beforeend', `<tr><td>${esc(label(c.r))}</td><td>${esc(want(c))}</td><td>${esc(got)}</td><td class="${pass ? 'ok' : 'ko'}">${pass ? 'OK' : 'NO'}</td></tr>`);
+    sum.textContent = `${ok} su ${rows.children.length} giuste…`;
+  }
+  sum.innerHTML = `<span class="${ok === CASI.length ? 'ok' : 'ko'}">${ok} su ${CASI.length} giuste</span>`;
+  window.__esito = { ok, tot: CASI.length, fails };
+}
+document.getElementById('app').addEventListener('load', () => run().catch((e) => { sum.textContent = 'Errore: ' + e; window.__esito = { errore: String(e) }; }));
+</script>
+</body>
+</html>
