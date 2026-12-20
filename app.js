@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -395,6 +395,7 @@ function imgTag(base, cls, q, alt) {
     ? `<img class="${cls}${isClassicImg(base) ? ' classic-img' : ''}" src="${esc(imgSrc(base, q))}" loading="lazy" decoding="async" alt="${esc(alt || '')}" data-fb="1">`
     : `<div class="${cls} noimg"><i class="pb" aria-hidden="true"></i><span>${esc(alt || 'Senza immagine')}</span></div>`;
 }
+document.addEventListener('load', (e) => { if (e.target && e.target.tagName === 'IMG') e.target.classList.add('ld'); }, true);
 document.addEventListener('error', (e) => {
   const t = e.target;
   if (!t || t.tagName !== 'IMG' || !t.dataset.fb) return;
@@ -484,6 +485,7 @@ function addCard(card, o) {
   saveState();
   enrich(it);
   priceSoon(it);
+  if (!it.list) noteLocalAdd();
   return { item: it, merged: false };
 }
 /* Numero di Pokédex di una carta: solo se raffigura un solo Pokémon (le carte con due Pokémon non contano). */
@@ -703,11 +705,14 @@ function colList() {
   else list.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
   return list;
 }
+/* Carte «rare» (ex, V, illustrazioni, segrete, Classiche…): nella griglia hanno un riflesso olografico che passa ogni tanto. */
+const RARE_RX = /doppia|double|ultra|illustra|iper|hyper|segret|secret|ace spec|shiny|lucente|arcobaleno|rainbow|radiant|radios|amazing|vmax|vstar|holo v\b|holo ex|holo gx|lv\.?x|leggend|mega/i;
+const isRare = (it) => it.setId === CLASSIC_SET || RARE_RX.test(it.rarity || '');
 function tileHtml(it, extra) {
   const v = itemValue(it);
   const flags = [it.lang !== 'it' ? LANG_SHORT[it.lang] : '', it.variant === 'firstEdition' ? '1ª ed.' : it.variant !== 'normal' ? VARIANTS[it.variant] || '' : ''].filter(Boolean).join(' · ');
   return `<button class="tile" data-item="${esc(it.id)}">
-    ${imgTag(it.img, 'img', 'low', it.name)}
+    ${imgTag(it.img, 'img', 'low', it.name)}${it.img && isRare(it) ? '<i class="holo" aria-hidden="true"></i>' : ''}
     ${(it.qty || 1) > 1 && !it.list ? `<span class="qty">×${it.qty}</span>` : ''}
     ${flags ? `<span class="flag">${esc(flags)}</span>` : ''}
     <div class="cap"><b>${esc(it.name)}</b><span>${esc(setNameOf(it))} · ${esc(it.n)}</span>${extra || `<span>${v != null ? money(v) : '&nbsp;'}</span>`}</div>
@@ -824,6 +829,7 @@ function openItem(id) {
   if (isSealed(it)) return it.list === 'wish' && it.watch ? openWatch(it) : openSealed(it);
   let detail = null;
   const L = openLayer('', { onClose: () => { mergeDupes(); renderCurrent(); } });
+  bindTilt(L.sheet);
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
   const draw = () => {
     if (!state.items.includes(it)) return;
@@ -834,15 +840,17 @@ function openItem(id) {
     const isJa = it.lang === 'ja';
     L.sheet.innerHTML = `${sheetHead(it.name)}
       <div class="big-card">
-        ${imgTag(it.img, 'cimg', 'high', it.name)}
-        <div class="t">
-          <b>${esc(it.name)}</b>
-          <div class="m">${esc(setNameOf(it))} · ${esc(it.n)}${s && s.official ? '/' + s.official : ''}</div>
-          ${it.rarity ? `<div class="m">${esc(rarLabel(it.rarity))}</div>` : ''}
-          <div class="m">${esc(LANGS[it.lang])}</div>
-          <div class="m" style="margin-top:8px">Valore Cardmarket<br><span class="price">${money(unit)}</span>${unit != null && (it.qty || 1) > 1 && !it.list ? ` a copia · ${money(unit * it.qty)} in tutto` : ''}</div>
-          ${it.list ? `<div class="m" style="margin-top:8px">${esc(haveText(it.card) || "Non ce l'avete ancora")}</div>` : ''}
+        <div class="tilt" data-zoom="${esc(it.img || '')}">${imgTag(it.img, 'cimg', 'high', it.name)}<i class="glare" aria-hidden="true"></i></div>
+        ${it.img ? '<p class="hint center tilt-hint">Muovi il dito sulla carta · toccala per ingrandirla</p>' : ''}
+        <div class="big-info">
+          <div class="t">
+            <b>${esc(it.name)}</b>
+            <div class="m">${esc(setNameOf(it))} · ${esc(it.n)}${s && s.official ? '/' + s.official : ''}${it.rarity ? ' · ' + esc(rarLabel(it.rarity)) : ''}</div>
+            <div class="m">${esc(LANGS[it.lang])}</div>
+          </div>
+          <div class="v"><span>Cardmarket</span><b class="price">${money(unit)}</b>${unit != null && (it.qty || 1) > 1 && !it.list ? `<span>a copia · ${money(unit * it.qty)} in tutto</span>` : ''}</div>
         </div>
+        ${it.list ? `<div class="m">${esc(haveText(it.card) || "Non ce l'avete ancora")}</div>` : ''}
       </div>
       ${isJa ? '' : `<div class="field"><label>Lingua</label><div class="chips">${['it', 'en'].map((l) => `<button class="chip${it.lang === l ? ' on' : ''}" data-lang="${l}">${LANGS[l]}</button>`).join('')}</div></div>`}
       <div class="field"><label>Variante</label><div class="chips">${vKeys.map((k) => `<button class="chip${it.variant === k ? ' on' : ''}" data-var="${k}">${VARIANTS[k]}</button>`).join('')}</div></div>
@@ -932,10 +940,13 @@ async function renderSets() {
   box.innerHTML = (rows.length ? rows.map((s) => {
     const p = progressOf(group, s.id, s.official);
     const pct = s.official ? Math.min(100, Math.round((p.base / s.official) * 100)) : 0;
-    return `<button class="lrow" data-set="${esc(s.id)}">
-      ${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : '<span class="sym-ph"></span>'}
-      <span class="t"><b>${esc(setsLang === 'en' ? s.nameEn || s.name : s.name)}</b><span>${p.base} su ${s.official || '?'}${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</span><div class="bar"><i style="width:${pct}%"></i></div></span>
-      <span class="r">${pct}%</span></button>`;
+    const full = s.official > 0 && p.base >= s.official;
+    const pic = s.logo ? `<img class="logo" src="${esc(asset(s.logo))}" alt="" loading="lazy" data-fb="1">`
+      : s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : `<i class="ball-ph">${BALL_SVG}</i>`;
+    return `<button class="lrow set-row${full ? ' full' : ''}" data-set="${esc(s.id)}">
+      <span class="pic">${pic}</span>
+      <span class="t"><b>${esc(setsLang === 'en' ? s.nameEn || s.name : s.name)}</b><span>${p.base} su ${s.official || '?'}${full ? ' · completa' : ''}${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</span><div class="bar"><i style="width:${Math.max(pct, p.base ? 1 : 0)}%"></i></div></span>
+      <span class="r">${full ? 'Completa' : pct + '%'}</span></button>`;
   }).join('') : `<p class="empty"><b>Nessuna espansione ancora</b>${setsLang === 'it' ? 'Le espansioni compaiono qui quando aggiungete le carte.' : `Qui compaiono le espansioni in cui avete carte in ${setsLang === 'en' ? 'inglese' : 'giapponese'}.`}</p>`)
     + '<button class="btn ghost wide" id="sets-all">Sfoglia tutte le espansioni</button>';
 }
@@ -3009,6 +3020,94 @@ async function restoreBackup(file) {
   toast(`Ripristino fatto: ${added} schede aggiunte, ${updated} aggiornate.`);
 }
 
+/* ================= CARTA CHE SI INCLINA =================
+   Nella scheda della carta: muovendo il dito sopra, la carta si inclina e un riflesso segue il dito, come una holo vera.
+   Un tocco senza muoversi la apre a tutto schermo. Con «Riduci movimento» del telefono resta ferma. */
+const stillMotion = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+function bindTilt(root) {
+  let start = null;
+  const card = (e) => e.target.closest && e.target.closest('.tilt');
+  const set = (t, x, y) => {
+    if (stillMotion()) return;
+    t.style.transform = `perspective(900px) rotateX(${((0.5 - y) * 16).toFixed(2)}deg) rotateY(${((x - 0.5) * 18).toFixed(2)}deg)`;
+    t.style.setProperty('--gx', (x * 100).toFixed(0) + '%');
+    t.style.setProperty('--gy', (y * 100).toFixed(0) + '%');
+    t.classList.add('on');
+  };
+  const reset = (t) => { t.style.transform = ''; t.classList.remove('on'); };
+  root.addEventListener('pointerdown', (e) => { const t = card(e); if (t) start = { x: e.clientX, y: e.clientY, t }; });
+  root.addEventListener('pointermove', (e) => {
+    const t = card(e) || (start && start.t);
+    if (!t) return;
+    const r = t.getBoundingClientRect();
+    set(t, Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)));
+  });
+  const end = (e) => {
+    const t = (start && start.t) || card(e);
+    if (start && e.type === 'pointerup' && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 8 && start.t.dataset.zoom) openZoom(start.t.dataset.zoom);
+    start = null;
+    if (t) reset(t);
+  };
+  root.addEventListener('pointerup', end);
+  root.addEventListener('pointercancel', end);
+  root.addEventListener('pointerleave', end);
+  root.addEventListener('pointerout', (e) => { const t = card(e); if (t && !t.contains(e.relatedTarget) && !start) reset(t); });
+}
+/* La carta a tutto schermo, nella qualità migliore; un tocco la chiude. */
+function openZoom(img) {
+  const el = document.createElement('div');
+  el.className = 'zoom';
+  el.innerHTML = `<img src="${esc(imgSrc(img, 'high'))}" alt="">`;
+  el.addEventListener('click', () => el.remove());
+  document.body.appendChild(el);
+}
+
+/* ================= FESTE =================
+   Quando un'espansione si completa o il Pokédex arriva a 50, 100, 150… Pokémon: un lancio di Pokéball e un messaggio.
+   Solo dopo una carta aggiunta da questo telefono (non quando arrivano le carte inserite dall'altro). */
+const DEX_STEP = 50;
+let msBase = null, msLocalAt = 0;
+function msSnapshot() {
+  const dex = [...dexOwnedMap().keys()].filter((n) => n <= DEX_TOTAL).length;
+  if (!idx.x) return { dex, sets: null };
+  const sets = new Set();
+  for (const id of new Set(ownedInGroup('x').map((i) => i.setId))) {
+    const s = idx.x.byId.get(id);
+    if (s && s.official && progressOf('x', id, s.official).base >= s.official) sets.add(id);
+  }
+  return { dex, sets };
+}
+const checkMilestones = debounce(() => {
+  const now = msSnapshot();
+  const base = msBase;
+  msBase = now;
+  if (!base || Date.now() - msLocalAt > 15000) return;
+  const done = now.sets && base.sets ? [...now.sets].filter((id) => !base.sets.has(id)) : [];
+  if (done.length) {
+    const s = setInfo(done[0]) || { name: done[0], official: 0 };
+    return celebrate('Espansione completata!', `${s.name} · ${s.official} su ${s.official}`);
+  }
+  if (Math.floor(now.dex / DEX_STEP) > Math.floor(base.dex / DEX_STEP)) {
+    const n = Math.floor(now.dex / DEX_STEP) * DEX_STEP;
+    celebrate(`Pokédex: ${n} Pokémon!`, `${now.dex} su ${numFmt.format(DEX_TOTAL)} · prossimo traguardo ${n + DEX_STEP}`);
+  }
+}, 1200);
+function noteLocalAdd() { msLocalAt = Date.now(); checkMilestones(); }
+const BALL_SVG = '<svg viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="11.5" fill="#fff" stroke="#141414" stroke-width="2"/><path d="M1.5 13a11.5 11.5 0 0 1 23 0Z" fill="#E3350D" stroke="#141414" stroke-width="2"/><circle cx="13" cy="13" r="3.5" fill="#fff" stroke="#141414" stroke-width="2"/></svg>';
+function celebrate(title, sub) {
+  const old = document.querySelector('.party');
+  if (old) old.remove();
+  const el = document.createElement('div');
+  el.className = 'party';
+  let balls = '';
+  if (!stillMotion()) for (let i = 0; i < 12; i++) balls += `<i class="ball" style="left:${8 + ((i * 37) % 84)}%;--dx:${((i * 53) % 120) - 60}px;animation-delay:${((i % 6) * 0.08).toFixed(2)}s">${BALL_SVG}</i>`;
+  el.innerHTML = `${balls}<div class="party-msg" role="status"><span class="ok">✓</span><span class="t"><b>${esc(title)}</b><span>${esc(sub)}</span></span></div>`;
+  document.body.appendChild(el);
+  if (navigator.vibrate) navigator.vibrate([40, 60, 40]);
+  setTimeout(() => el.classList.add('out'), 2800);
+  setTimeout(() => el.remove(), 3200);
+}
+
 /* ================= INSTALLA POKEME =================
    In Altro: i passaggi giusti per il telefono che si ha in mano (iPhone con Safari, Android con Chrome),
    o la conferma che PokeME è già installata. Su Android, quando Chrome lo permette, basta un tocco. */
@@ -3212,7 +3311,8 @@ async function init() {
   bind();
   await loadStateAsync();
   renderCurrent();
-  loadIndex('x').then(() => renderCurrent()).catch(() => {});
+  msBase = msSnapshot();
+  loadIndex('x').then(() => { if (msBase && !msBase.sets) msBase = msSnapshot(); renderCurrent(); }).catch(() => {});
   if (state.items.some((i) => i.lang === 'ja')) loadIndex('ja').then(() => renderCurrent()).catch(() => {});
   setTimeout(() => { refreshPrices(false); enrichMissing(); }, 2500);
   setTimeout(() => loadShops().then(() => { if (['collection', 'wish', 'shops'].includes(screen)) renderCurrent(); }), 3500);

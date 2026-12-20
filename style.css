@@ -420,3 +420,68 @@ img.classic-img { outline: 3px solid #d4a72c; outline-offset: -3px; }
 /* v21 · Installa PokeME */
 .steps { margin: 4px 0 8px; padding-left: 20px; font-size: 0.9rem; }
 .steps li { margin-bottom: 4px; }
+
+/* ===== v22 · grafica ===== */
+/* A · Intestazione Pokéball: fascia nera con il bottone bianco al centro */
+.top { border-bottom-width: 6px; }
+.top::after { content: ''; position: absolute; left: 50%; bottom: -18px; width: 30px; height: 30px; margin-left: -15px; border-radius: 50%; background: #fff; border: 4px solid var(--ink); box-sizing: border-box; box-shadow: inset 0 0 0 5px #fff, inset 0 0 0 7px var(--ink); }
+main { padding-top: 24px; }
+.top-title h1 { font-size: 1.2rem; font-weight: 800; }
+
+/* B · Carte in rilievo, luce mentre si caricano, riflesso sulle rare */
+.tile .img, .cimg { border-radius: 8px; }
+.tile .img, .rc .cimg, .flash .cimg, .crow .cimg, .bz-card .img { box-shadow: 0 1px 2px rgba(0,0,0,.18), 0 5px 12px rgba(0,0,0,.13); }
+.tile.missing .img { box-shadow: none; }
+img.img:not(.ld), img.cimg:not(.ld) { background: linear-gradient(100deg, #E6E4DF 30%, #F4F2EE 50%, #E6E4DF 70%); background-size: 300% 100%; animation: imgShine 1.4s linear infinite; }
+@keyframes imgShine { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+.tile .holo { position: absolute; top: 0; left: 0; right: 0; aspect-ratio: 245 / 342; border-radius: 8px; pointer-events: none; background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.55) 45%, rgba(255,230,160,.35) 52%, transparent 66%); background-size: 260% 100%; background-position: 100% 0; mix-blend-mode: screen; animation: holoSweep 4.5s ease-in-out infinite; }
+@keyframes holoSweep { 0% { background-position: 100% 0; } 55%, 100% { background-position: -60% 0; } }
+.totals .tot { box-shadow: 0 2px 6px rgba(20,20,20,.06); }
+
+/* C · Scheda della carta: grande, si inclina, si ingrandisce */
+.big-card { flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 12px; }
+.big-card .tilt { position: relative; width: min(72vw, 300px); margin: 8px auto 0; border-radius: 12px; touch-action: none; cursor: zoom-in; transition: transform .15s ease-out; box-shadow: 0 10px 26px rgba(0,0,0,.28), 0 2px 4px rgba(0,0,0,.18); }
+.big-card .tilt .cimg { width: 100%; max-width: none; border-radius: 12px; box-shadow: none; }
+.big-card .glare { position: absolute; inset: 0; border-radius: 12px; pointer-events: none; mix-blend-mode: screen; opacity: 0; transition: opacity .2s; background: radial-gradient(circle at var(--gx, 50%) var(--gy, 50%), rgba(255,255,255,.5), rgba(255,255,255,0) 55%); }
+.big-card .tilt.on { transition: transform .05s linear; }
+.big-card .tilt.on .glare { opacity: 1; }
+.tilt-hint { margin: 2px 0 4px; font-size: 0.78rem; }
+.big-info { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.big-info .t { min-width: 0; }
+.big-info .t b { font-size: 1.25rem; display: block; }
+.big-info .m, .big-card > .m { color: var(--muted); font-size: 0.85rem; }
+.big-info .v { display: flex; flex-direction: column; align-items: flex-end; flex: none; text-align: right; }
+.big-info .v span { font-size: 0.74rem; color: var(--muted); }
+.big-info .v .price { font-size: 1.25rem; }
+.zoom { position: fixed; inset: 0; z-index: 90; background: rgba(10,10,10,.92); display: flex; align-items: center; justify-content: center; padding: 16px; cursor: zoom-out; animation: zoomIn .18s ease-out; }
+.zoom img { max-width: 100%; max-height: 100%; border-radius: 14px; }
+@keyframes zoomIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* D · Espansioni con il logo, oro quando sono complete */
+.set-row { padding-top: 10px; padding-bottom: 10px; box-shadow: 0 2px 6px rgba(20,20,20,.06); }
+.set-row .pic { width: 76px; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; }
+.set-row .pic img.logo { max-width: 76px; max-height: 40px; object-fit: contain; display: block; }
+.set-row .pic img.sym { width: 30px; height: 30px; }
+.set-row .pic .noimg { display: none !important; }
+.ball-ph svg { width: 32px; height: 32px; display: block; }
+.set-row.full { border-color: #D4A72C; }
+.set-row.full .bar i { background: #D4A72C; }
+.set-row.full .r { color: #9A7412; }
+
+/* F · Feste: Pokéball che volano e messaggio */
+.party { position: fixed; inset: 0; z-index: 85; pointer-events: none; transition: opacity .4s; }
+.party.out { opacity: 0; }
+.party .ball { position: absolute; bottom: 130px; width: 26px; height: 26px; opacity: 0; animation: ballFly 1.6s cubic-bezier(.2,.7,.3,1) forwards; }
+.party .ball svg { width: 100%; height: 100%; display: block; }
+@keyframes ballFly { from { transform: translate(0,0) rotate(0) scale(.6); opacity: 1; } 70% { opacity: 1; } to { transform: translate(var(--dx), -70vh) rotate(540deg) scale(1); opacity: 0; } }
+.party-msg { position: absolute; left: 16px; right: 16px; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px); max-width: 460px; margin: 0 auto; background: var(--ink); color: #fff; border-radius: 14px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.25); animation: partyPop .35s ease-out; }
+.party-msg .ok { width: 36px; height: 36px; flex: none; border-radius: 50%; background: #D4A72C; color: var(--ink); font-weight: 900; font-size: 1.2rem; display: flex; align-items: center; justify-content: center; }
+.party-msg .t { display: flex; flex-direction: column; }
+.party-msg .t span { font-size: 0.8rem; color: #D9D6CF; }
+@keyframes partyPop { from { transform: translateY(16px) scale(.96); } to { transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  img.img:not(.ld), img.cimg:not(.ld), .tile .holo, .party .ball, .party-msg, .zoom { animation: none; }
+  .party .ball { display: none; }
+  .big-card .tilt { transition: none; }
+}
