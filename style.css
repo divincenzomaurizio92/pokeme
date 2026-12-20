@@ -275,3 +275,22 @@ input[type=date] { width: 100%; padding: 10px 12px; border: 1.5px solid var(--li
 .more-box { border: 1.5px solid var(--line); border-radius: var(--radius); padding: 10px 10px 2px; margin-top: 4px; background: var(--card); }
 .more-box > .btn { margin: 0 0 8px; }
 .seg .seg-plus { flex: 0 0 44px; font-size: 1.2rem; line-height: 1; color: var(--red); border-left: 1.5px solid var(--ink); }
+/* Rinfusa */
+.sym-strip { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 8px; scrollbar-width: none; }
+.sym-strip:empty { display: none; }
+.sym-btn { flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 64px; padding: 6px 4px; background: var(--card); border: 1.5px solid var(--line); border-radius: 9px; cursor: pointer; font: inherit; }
+.sym-btn img { width: 24px; height: 24px; object-fit: contain; }
+.sym-btn span { font-size: 0.66rem; line-height: 1.15; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sym-btn.on { border-color: var(--red); background: var(--red-soft); }
+.bulk-row input { flex: 1; min-width: 0; font-size: 1.15rem; font-weight: 600; letter-spacing: 0.02em; }
+.rev-btn { font-weight: 800; min-width: 44px; }
+.rev-btn.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.fixline { font-size: 0.85rem; margin: 2px 0 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.flash { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1.5px solid var(--ink); border-radius: var(--radius); padding: 8px; margin: 6px 0 10px; animation: flashIn 0.18s ease-out; }
+.flash .cimg { width: 54px; flex: none; }
+.flash .t { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 0.85rem; }
+.flash .t b { font-size: 1rem; }
+.flash .t span { color: var(--muted); }
+@keyframes flashIn { from { transform: scale(0.97); opacity: 0.4; } to { transform: none; opacity: 1; } }
+.lrow.static { cursor: default; }
+#card-mode { margin-top: -4px; }

@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest e in version.json, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -535,7 +535,7 @@ function showScreen(name) {
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.s === navName));
   window.scrollTo(0, 0);
   renderCurrent();
-  if (name === 'add' && addKind === 'cards') setTimeout(() => (add.set ? $('add-num') : $('add-q')).focus(), 60);
+  if (name === 'add' && addKind === 'cards') setTimeout(() => (cardMode === 'bulk' ? $('bz-in') : add.set ? $('add-num') : $('add-q')).focus(), 60);
 }
 function renderCurrent() {
   renderTotals();
@@ -963,6 +963,7 @@ function renderAdd() {
   renderAddKind();
   if (addKind === 'sealed') return;
   renderAddOpts();
+  if (cardMode === 'bulk') { renderBulk(); return; }
   $('add-step-set').hidden = !!add.set;
   $('add-step-num').hidden = !add.set;
   if (add.set) renderAddSet(); else if (!$('add-q').value.trim()) runAddSearch();
@@ -1188,6 +1189,223 @@ function renderWish() {
     : '<b>Niente da scambiare</b>Nella scheda di una carta attivate «Da scambiare». I doppioni li trovate in Collezione → Filtri.';
 }
 
+/* ================= RINFUSA =================
+   Carte mischiate, di espansioni diverse: si scrive quello che è stampato in basso sulla carta e Invio.
+   «MEW 25» (codice e numero, dal 2023) · «25/165» (numero e totale) · «SWSH151» (promo) · nome del Pokémon.
+   Con un simbolo fissato basta il numero. Le scelte di lingua, condizione e posizione sono quelle in alto. */
+let cardMode = pref('cardMode', 'set');
+const rz = { fixSet: null, rev: false, busy: false, last: null, session: pref('bulkSession', []), seq: 0 };
+const saveBulkSession = () => setPref('bulkSession', rz.session);
+/* Codici stampati sulle carte di Scarlatto e Violetto e Megaevoluzione (MEW, PAF, MEG…). */
+let codeMap = null, codeLoading = null;
+function loadCodes() {
+  if (codeMap) return Promise.resolve(codeMap);
+  if (codeLoading) return codeLoading;
+  codeLoading = (async () => {
+    const ix = await loadIndex('x');
+    const ids = ix.sets.filter((s) => s.serie === 'sv' || s.serie === 'me').map((s) => s.id);
+    const list = await cached('codes:' + ids.length, 14 * DAY, async () => {
+      const out = [];
+      await pool(ids, 6, async (id) => { const d = await api('en/sets/' + encodeURIComponent(id)); const c = d && d.abbreviation && d.abbreviation.official; if (c) out.push([c.toUpperCase(), id]); });
+      return out;
+    });
+    codeMap = new Map();
+    for (const [c, id] of list) { if (!codeMap.has(c)) codeMap.set(c, []); codeMap.get(c).push(id); }
+    return codeMap;
+  })().finally(() => { codeLoading = null; });
+  return codeLoading;
+}
+function bulkRecentSets() {
+  const ix = idx.x;
+  if (!ix) return [];
+  const ids = [];
+  for (const e of rz.session) if (!ids.includes(e.setId)) ids.push(e.setId);
+  for (const r of pref('recentSets', [])) if (r.g === 'x' && !ids.includes(r.id)) ids.push(r.id);
+  return ids.filter((id) => ix.byId.has(id)).slice(0, 8).map((id) => ix.byId.get(id));
+}
+function renderBulk() {
+  const box = $('add-bulk');
+  if (!box.dataset.ready) {
+    box.dataset.ready = '1';
+    box.innerHTML = `<div class="sym-strip" id="bz-strip"></div>
+      <div class="num-row bulk-row">
+        <input id="bz-in" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" placeholder="MEW 25 · 25/165 · nome" aria-label="Carta da aggiungere">
+        <button class="btn ghost rev-btn" id="bz-rev" aria-label="La prossima carta è Reverse">R</button>
+        <button class="btn primary" id="bz-go">Invio</button>
+      </div>
+      <div id="bz-fix"></div>
+      <div id="bz-last"></div>
+      <div id="bz-res"></div>
+      <div id="bz-sess"></div>`;
+    loadCodes().catch(() => {});
+  }
+  const strip = bulkRecentSets();
+  $('bz-strip').innerHTML = strip.length ? strip.map((s) => `<button class="sym-btn${rz.fixSet === s.id ? ' on' : ''}" data-fix="${esc(s.id)}" title="${esc(s.name)}">${s.symbol ? `<img src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}<span>${esc(s.name)}</span></button>`).join('') : '';
+  const fs = rz.fixSet && setInfo(rz.fixSet);
+  $('bz-fix').innerHTML = fs ? `<div class="fixline">Espansione fissata: <b>${esc(fs.name)}</b> — scrivi solo il numero <button class="btn ghost small" id="bz-unfix">Togli</button></div>` : '';
+  $('bz-rev').classList.toggle('on', rz.rev);
+  const tot = rz.session.reduce((s, e) => s + 1, 0);
+  $('bz-sess').innerHTML = tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo mucchio: ${tot}</h2><button class="btn primary small" id="bz-end">Fine mucchio</button></div></div>` : '<p class="hint">Scrivi quello che leggi in basso sulla carta: il codice e il numero (MEW 25) sulle carte dal 2023, altrimenti numero e totale (25/165). Poi Invio.</p>';
+}
+function bulkMsg(html) { $('bz-res').innerHTML = html; }
+function bulkCandidatesHtml(found) {
+  return `<p class="hint">${found.length > 1 ? 'Più espansioni possibili: tocca quella con il simbolo uguale alla tua carta.' : 'Tocca la carta se è la tua:'}</p>
+    <div class="grid">${found.map(({ c, s }) => `<button class="tile" data-bpick="${esc(s.id)}" data-bnum="${esc(c.n)}" data-bid="${esc(c.id)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span class="setline">${s.symbol ? `<img class="sym-mini" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}${esc(s.name)}</span><span>${esc(c.n)}${s.official ? '/' + s.official : ''}</span></div></button>`).join('')}</div>`;
+}
+async function findInSet(setId, num) {
+  const d = await setCards(catLang('x'), setId);
+  return d && d.cards.find((x) => normNum(x.n) === normNum(num));
+}
+async function bulkGo() {
+  const q = $('bz-in').value.trim();
+  if (!q || rz.busy) return;
+  const seq = ++rz.seq;
+  rz.busy = true;
+  try {
+    const ix = await loadIndex('x');
+    const recent = bulkRecentSets().map((s) => s.id);
+    const rank = (s) => (recent.includes(s.id) ? 1e6 - recent.indexOf(s.id) : 0) + s.order;
+    // 1) Espansione fissata: basta il numero
+    if (rz.fixSet && /^[a-z]*\d+[a-z]?$/i.test(q)) {
+      const c = await findInSet(rz.fixSet, q);
+      if (!c) return bulkMsg(`<p class="empty">Nessuna carta ${esc(q)} in ${esc((setInfo(rz.fixSet) || {}).name || '')}.</p>`);
+      return await bulkAdd(c, rz.fixSet);
+    }
+    // 2) Promo (SWSH151, SVP 85…)
+    const promo = q.replace(/[\s-]+/g, '').match(/^(swsh|hgss|svp|mep|sm|xy|bw|dp)(\d{1,4})$/i);
+    if (promo) {
+      const pre = promo[1].toLowerCase();
+      const setId = pre === 'svp' || pre === 'mep' ? pre : pre + 'p';
+      const c = await findInSet(setId, pre === 'svp' || pre === 'mep' ? promo[2] : pre + promo[2]);
+      if (c) return await bulkAdd(c, setId);
+    }
+    // 3) Codice e numero (MEW 25, PAF 232, MEG 4)
+    const cm = q.match(/^([a-z]{3})\s*-?\s*(?:it|en)?\s*-?\s*(\d{1,3}[a-z]?)(?:\s*\/\s*\d+)?$/i);
+    if (cm) {
+      const codes = await loadCodes().catch(() => null);
+      const ids = (codes && codes.get(cm[1].toUpperCase())) || [];
+      if (ids.length) {
+        const found = [];
+        for (const id of ids) { const c = await findInSet(id, cm[2]); if (c) found.push({ c, s: ix.byId.get(id) }); }
+        if (seq !== rz.seq) return;
+        if (found.length === 1) return await bulkAdd(found[0].c, found[0].s.id);
+        if (found.length > 1) return bulkMsg(bulkCandidatesHtml(found));
+        return bulkMsg(`<p class="empty">Nessuna carta ${esc(cm[2])} nell'espansione ${esc(cm[1].toUpperCase())}.</p>`);
+      }
+      if (codes) return bulkMsg(`<p class="empty">Non conosco il codice ${esc(cm[1].toUpperCase())}. Le carte prima del 2023 non hanno il codice: scrivi numero e totale (per esempio 25/165).</p>`);
+    }
+    // 4) Numero e totale (25/165)
+    const m = q.match(/^([a-z]*\d+[a-z]?)\s*\/\s*[a-z]*(\d+)$/i);
+    if (m) {
+      const den = parseInt(m[2], 10);
+      const cands = ix.sets.filter((s) => s.official === den || s.total === den).sort((a, b) => rank(b) - rank(a)).slice(0, 16);
+      if (!cands.length) return bulkMsg(`<p class="empty">Nessuna espansione con ${den} carte.</p>`);
+      bulkMsg('<p class="loading">Cerco…</p>');
+      const found = [];
+      await pool(cands, 4, async (s) => { try { const c = await findInSet(s.id, m[1]); if (c) found.push({ c, s }); } catch (e) { /* salta */ } });
+      if (seq !== rz.seq) return;
+      found.sort((a, b) => rank(b.s) - rank(a.s));
+      if (found.length === 1) return await bulkAdd(found[0].c, found[0].s.id);
+      return bulkMsg(found.length ? bulkCandidatesHtml(found) : `<p class="empty">Non trovo la carta ${esc(m[1])} nelle espansioni da ${den} carte. Prova il nome del Pokémon.</p>`);
+    }
+    // 5) Nome del Pokémon
+    if (/^\d+$/.test(q)) return bulkMsg('<p class="empty">Scrivi anche il totale (25/165) o il codice (MEW 25), oppure tocca un simbolo qui sopra.</p>');
+    if (q.length < 3) return bulkMsg('<p class="empty">Scrivi almeno 3 lettere del nome.</p>');
+    bulkMsg('<p class="loading">Cerco…</p>');
+    const cards = await searchCards(add.lang === 'ja' ? 'it' : add.lang, q);
+    if (seq !== rz.seq) return;
+    const found = cards.slice(0, 30).map((c) => ({ c, s: ix.byId.get(c.setId) })).filter((x) => x.s);
+    bulkMsg(found.length ? bulkCandidatesHtml(found) : '<p class="empty">Nessuna carta trovata.</p>');
+  } catch (e) {
+    bulkMsg('<p class="empty">Serve la connessione per cercare la carta.</p>');
+  } finally {
+    rz.busy = false;
+  }
+}
+async function bulkAdd(c, setId) {
+  const lang = add.lang === 'ja' ? 'it' : add.lang;
+  let d = null;
+  try { d = await Promise.race([cardDetail(lang, c.id), new Promise((r) => setTimeout(() => r(null), 2500))]); } catch (e) { d = null; }
+  const avail = d && d.variants;
+  const variant = rz.rev && (!avail || avail.reverse) ? 'reverse' : defaultVariant(d, add.vfix);
+  const card = { ...c, setId, rarity: d && d.rarity, category: d && d.category, dex: d && d.dex };
+  const r = addCard(card, { lang, variant, cond: add.cond, place: add.dest ? '' : add.place, list: add.dest });
+  rz.session.push({ id: r.item.id, setId, n: c.n });
+  saveBulkSession();
+  const recentSets = pref('recentSets', []).filter((x) => !(x.id === setId && x.g === 'x'));
+  recentSets.unshift({ id: setId, g: 'x' });
+  setPref('recentSets', recentSets.slice(0, 8));
+  rz.rev = false;
+  rz.last = { id: r.item.id, merged: r.merged };
+  const s = setInfo(setId) || {};
+  $('bz-last').innerHTML = `<div class="flash">${imgTag(c.img, 'cimg', 'low', c.name)}<div class="t"><b>${esc(c.name)}</b><span>${esc(s.name || setId)} · ${esc(c.n)}${s.official ? '/' + s.official : ''}</span><span>${esc(VARIANTS[variant])}${r.merged ? ' · già presente: ora ×' + (r.item.qty || 1) : ''}</span></div><button class="btn ghost small" id="bz-undo">Annulla</button></div>`;
+  $('bz-in').value = '';
+  bulkMsg('');
+  renderBulk();
+  renderTotals();
+  $('bz-in').focus();
+}
+function bulkUndo() {
+  const l = rz.last;
+  if (!l) return;
+  const it = state.items.find((i) => i.id === l.id);
+  if (it) { if ((it.qty || 1) > 1) { it.qty--; it.updatedAt = Date.now(); } else state.items.splice(state.items.indexOf(it), 1); saveState(); }
+  const k = rz.session.map((e) => e.id).lastIndexOf(l.id);
+  if (k >= 0) rz.session.splice(k, 1);
+  saveBulkSession();
+  rz.last = null;
+  $('bz-last').innerHTML = '<p class="hint">Ultima carta tolta.</p>';
+  renderBulk();
+  renderTotals();
+  $('bz-in').focus();
+}
+/* Fine mucchio: le carte divise per espansione, per separarle fisicamente. */
+function openBulkSummary() {
+  const by = new Map();
+  for (const e of rz.session) { if (!by.has(e.setId)) by.set(e.setId, []); by.get(e.setId).push(e.n); }
+  const rows = [...by.entries()].map(([id, nums]) => ({ s: setInfo(id) || { id, name: id, order: -1 }, nums: nums.sort(numSort) })).sort((a, b) => b.s.order - a.s.order);
+  const tot = rz.session.length;
+  const L = openLayer(`${sheetHead('Fine mucchio')}
+    <p class="hint">${tot} ${tot === 1 ? 'carta' : 'carte'} in ${rows.length} ${rows.length === 1 ? 'espansione' : 'espansioni'}. Ecco come dividerle:</p>
+    <div class="list">${rows.map(({ s, nums }) => `<div class="lrow static">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${nums.map(esc).join(', ')}</span></span><span class="r">${nums.length}</span></div>`).join('')}</div>
+    <div class="sheet-actions"><button class="btn ghost" data-close>Continua il mucchio</button><button class="btn primary" id="bz-new">Nuovo mucchio</button></div>`, { full: true });
+  L.sheet.addEventListener('click', async (e) => {
+    if (e.target.id !== 'bz-new') return;
+    rz.session = []; rz.last = null; rz.fixSet = null; saveBulkSession();
+    await closeLayer();
+    $('bz-last').innerHTML = '';
+    renderBulk();
+    toast('Pronto per un nuovo mucchio.');
+  });
+}
+function bindBulk() {
+  $('card-mode').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-m]');
+    if (!b || b.dataset.m === cardMode) return;
+    cardMode = b.dataset.m; setPref('cardMode', cardMode);
+    renderAdd();
+    setTimeout(() => (cardMode === 'bulk' ? $('bz-in') : add.set ? $('add-num') : $('add-q')).focus(), 60);
+  });
+  const box = $('add-bulk');
+  box.addEventListener('keydown', (e) => { if (e.target.id === 'bz-in' && e.key === 'Enter') { e.preventDefault(); bulkGo(); } });
+  box.addEventListener('input', (e) => { if (e.target.id === 'bz-in' && !e.target.value.trim()) bulkMsg(''); });
+  box.addEventListener('click', (e) => {
+    const f = e.target.closest('[data-fix]'), p = e.target.closest('[data-bpick]');
+    if (f) { rz.fixSet = rz.fixSet === f.dataset.fix ? null : f.dataset.fix; renderBulk(); $('bz-in').focus(); return; }
+    if (p) {
+      const s = p.dataset.bpick;
+      findInSet(s, p.dataset.bnum).then((c) => bulkAdd(c || { id: p.dataset.bid, n: p.dataset.bnum, name: p.querySelector('b').textContent, img: '' }, s)).catch(() => toast('Serve la connessione.'));
+      return;
+    }
+    const id = e.target.closest('button') && e.target.closest('button').id;
+    if (id === 'bz-go') bulkGo();
+    else if (id === 'bz-rev') { rz.rev = !rz.rev; renderBulk(); $('bz-in').focus(); }
+    else if (id === 'bz-unfix') { rz.fixSet = null; renderBulk(); $('bz-in').focus(); }
+    else if (id === 'bz-undo') bulkUndo();
+    else if (id === 'bz-end') openBulkSummary();
+  });
+}
+
 /* ================= SIGILLATI =================
    Una scheda per acquisto. Stesso prodotto, stesso negozio e stesso prezzo: sale la quantità.
    Valore: quello scritto a mano; se manca conta il prezzo pagato. */
@@ -1306,7 +1524,12 @@ const sd = { type: '', setId: '', lang: pref('sealedLang', 'it'), name: '', name
 function renderAddKind() {
   document.querySelectorAll('#add-kind button').forEach((b) => b.classList.toggle('on', b.dataset.k === addKind));
   const sealed = addKind === 'sealed';
-  for (const id of ['add-opts', 'add-step-set', 'add-step-num', 'add-session']) $(id).classList.toggle('kind-off', sealed);
+  const bulk = !sealed && cardMode === 'bulk';
+  $('add-opts').classList.toggle('kind-off', sealed);
+  $('card-mode').classList.toggle('kind-off', sealed);
+  for (const id of ['add-step-set', 'add-step-num', 'add-session']) $(id).classList.toggle('kind-off', sealed || bulk);
+  $('add-bulk').hidden = !bulk;
+  document.querySelectorAll('#card-mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === cardMode));
   $('add-sealed').hidden = !sealed;
   if (sealed) renderSealedForm();
 }
@@ -1752,6 +1975,7 @@ function bind() {
   $('col-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
   $('col-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b && b.dataset.k !== colKind) { colKind = b.dataset.k; setPref('colKind', colKind); colLimit = 120; renderCurrent(); } });
   bindSealedAdd();
+  bindBulk();
   $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
   document.querySelectorAll('.col-tabs').forEach((el) => el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');
