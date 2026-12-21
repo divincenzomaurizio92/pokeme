@@ -653,3 +653,5 @@ h2 .qhelp { margin-left: 6px; position: relative; top: -2px; }
 .vt-pick .chip { display: inline-flex; align-items: center; gap: 4px; min-width: 40px; justify-content: center; }
 .vt-pick .vt-mini { width: 16px; height: 22px; object-fit: cover; border-radius: 2px; }
 #vp-q { width: 100%; margin: 4px 0 8px; }
+/* Scheda della carta: posizione nella lista («12 di 120») */
+.sheet-head .nav-pos { flex: none; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }

@@ -1,11 +1,11 @@
-// PokeME · funzione «pokemon-valore» (21/12/2026: i Desideri usano il «Da» di Cardmarket).
+// PokeME · funzione «pokemon-valore» (21/12/2026: i Desideri usano il «Da» di Cardmarket se la condizione voluta è GD o peggio).
 // La chiama pg_cron ogni ora con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»), e decide da sola cosa fare:
 //  · di notte, dalle 5 (ora di Roma), una volta al giorno: valore della collezione in pokemon_value_history
 //    (carte con i prezzi Cardmarket da TCGdex, come nell'app; sigillati: prezzo Cardmarket del prodotto collegato, poi negozi collegati
 //    solo se disponibili, poi valore scritto a mano, poi prezzo pagato). Prima scarica il listino Cardmarket dei sigillati
 //    (file pubblici di Cardmarket, aggiornati verso le 3) e lo salva in pokemon_cm_sealed, che l'app usa per collegarli;
 //    e avvisi sulle carte (in pokemon_alerts: le manda pokemon-negozi, di notte restano per le 8), al massimo uno per carta a settimana:
-//    📈 salita molto, 📉 crollata (solo carte da almeno 10 €; lo stesso per i sigillati collegati a Cardmarket), 🎯 desiderio con l'offerta più bassa («Da», se manca la tendenza) sotto il prezzo massimo scritto nell'app,
+//    📈 salita molto, 📉 crollata (solo carte da almeno 10 €; lo stesso per i sigillati collegati a Cardmarket), 🎯 desiderio sotto il prezzo massimo scritto nell'app (tendenza; il «Da» se la condizione voluta è GD o peggio),
 //    📗 desiderio di un Pokémon che manca nel Pokédex sceso di prezzo (almeno −15% e −1 € in una settimana);
 //  · la domenica dalle 5: la copia di sicurezza di carte, sigillati e impostazioni in pokemon_backups (si tengono le ultime 8);
 //  · la domenica dalle 20: il riepilogo della settimana su Telegram (carte, Pokémon nuovi, valore, carte salite, offerte dei negozi).
@@ -70,6 +70,7 @@ const ownedCards = (items: any[]) => items.filter((i) => !i.list && !isSealed(i)
 const ownedSealed = (items: any[]) => items.filter((i) => !i.list && isSealed(i));
 const wishAll = (items: any[]) => items.filter((i) => i.list === "wish" && !isSealed(i) && i.card);
 const wishCards = (items: any[]) => wishAll(items).filter((i) => Number(i.max) > 0);
+const GOOD_CONDS = ["MT", "NM", "EX"];
 const priceKey = (i: any) => `${i.card}|${i.variant === "reverse" ? "r" : "n"}`;
 
 // Prezzi Cardmarket da TCGdex, come nell'app: «reverse» usa il prezzo reverse holo, le altre quello della carta.
@@ -213,9 +214,10 @@ async function night(col: string, day: string, dry: boolean) {
       }
     }
   }
-  // Desideri: l'offerta più bassa di oggi su Cardmarket («Da»; se manca, la tendenza) è sotto il prezzo massimo scritto nell'app.
+  // Desideri: il prezzo di oggi è sotto il prezzo massimo scritto nell'app. Come nell'app (wishCardPrice): con MT, NM, EX la tendenza
+  // (il «Da» può essere una copia rovinata); con GD o peggio l'offerta più bassa («Da»), se c'è.
   for (const i of wishes) {
-    const lo = all["l:" + priceKey(i)], b = lo || all[priceKey(i)], max = Number(i.max);
+    const lo = GOOD_CONDS.includes(i.cond) ? 0 : all["l:" + priceKey(i)], b = lo || all[priceKey(i)], max = Number(i.max);
     if (!b || b > max) continue;
     const txt = `🎯 ${label(i)} è sotto il vostro prezzo massimo: oggi ${lo ? "si trova da" : "costa"} ${money(b)} (massimo ${money(max)})\n${cmLink(i.name)}`;
     wished.push(txt);

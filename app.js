@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 44;
+const APP_VERSION = 45;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -504,8 +504,13 @@ function lowValue(it) {
   const p = prices[it.card];
   return p ? (it.variant === 'reverse' ? p.lh : p.l) || null : null;
 }
-/* Il prezzo dei Desideri: il «Da» se c'è, altrimenti la tendenza. */
-function wishUnit(it) { return lowValue(it) ?? unitValue(it); }
+/* Il prezzo dei Desideri dipende dalla condizione voluta: MT, NM, EX → la tendenza (il «Da» può essere una copia rovinata);
+   GD o peggio → il «Da», se c'è. low dice se il prezzo è il «Da». */
+const GOOD_CONDS = ['MT', 'NM', 'EX'];
+function wishCardPrice(it) {
+  const lo = GOOD_CONDS.includes(it.cond) ? null : lowValue(it);
+  return lo != null ? { v: lo, low: true } : { v: unitValue(it), low: false };
+}
 function itemValue(it) { const u = unitValue(it); return u == null ? null : u * (it.qty || 1); }
 let pricesBusy = false;
 async function refreshPrices(force) {
@@ -676,7 +681,8 @@ const HELP = {
   wish: ['Desideri', `<ul>
     <li><b>Carte</b>: da Espansioni, o dalla ricerca in Aggiungi, toccate una carta e scegliete «Nei desideri».</li>
     <li><b>Sigillati</b>: in Negozi toccate un prodotto e scegliete «Avvisami».</li>
-    <li>Nella scheda di una carta scrivete il <b>prezzo massimo</b>: quando l'offerta più bassa di Cardmarket («da») ci scende sotto arriva un messaggio su Telegram alle 8, al massimo uno a settimana.</li>
+    <li>Nella scheda di una carta scrivete il <b>prezzo massimo</b>: quando il prezzo Cardmarket ci scende sotto arriva un messaggio su Telegram alle 8, al massimo uno a settimana.</li>
+    <li>Il prezzo dipende dalla <b>condizione</b> scelta nel desiderio: con MT, NM o EX conta la tendenza; con GD o peggio conta l'offerta più bassa («da»), che spesso è una copia rovinata.</li>
     <li>«L'ho preso» la sposta nella collezione.</li></ul>`],
   trade: ['Scambi', `<ul>
     <li>Nella scheda di una carta attivate <b>«Da scambiare»</b>. I doppioni li trovate in Collezione → Filtri.</li>
@@ -740,7 +746,8 @@ const HELP = {
     <li>Muovete il dito sulla carta per farla inclinare; toccatela per ingrandirla.</li>
     <li>Il prezzo è quello di Cardmarket del giorno, a copia. Toccatelo per aprire la carta su Cardmarket; per le carte senza prezzo si apre la ricerca per nome.</li>
     <li><b>«da»</b> è l'offerta più bassa su Cardmarket: può essere una copia rovinata o in un'altra lingua, e non comprende la spedizione. Per questo il valore della collezione usa il prezzo sopra.</li>
-    <li>Nei desideri: il <b>prezzo massimo</b> fa arrivare il messaggio su Telegram quando il «da» ci scende sotto.</li></ul>`],
+    <li>Nei desideri: il <b>prezzo massimo</b> fa arrivare il messaggio su Telegram quando il prezzo ci scende sotto (il «da» solo se la condizione è GD o peggio).</li>
+    <li>Con un movimento deciso del dito verso destra o sinistra passate alla carta prima o dopo della lista.</li></ul>`],
   sbusto: ['Sbusto', `<ul>
     <li>Per le carte uscite da buste, blister, ETB o box.</li>
     <li>Scegliete l'<b>espansione</b>: resta fissata e per ogni carta basta il numero. Per una carta di un'altra espansione toccate «Togli» accanto all'espansione fissata.</li>
@@ -1063,12 +1070,15 @@ function openFilters() {
   });
 }
 
-/* ================= SCHEDA DI UNA CARTA ================= */
-function openItem(id) {
-  const it = state.items.find((x) => x.id === id);
+/* ================= SCHEDA DI UNA CARTA =================
+   ids: le carte della lista da cui si apre (stesso ordine e filtri): con un movimento deciso in orizzontale si passa
+   alla carta prima o dopo, senza chiudere la scheda. */
+function openItem(id, ids) {
+  let it = state.items.find((x) => x.id === id);
   if (!it) return;
   if (isSealed(it)) return it.list === 'wish' && it.watch ? openWatch(it) : openSealed(it);
   let detail = null, notesOpen = false;
+  const nav = (ids || []).filter((x) => { const o = state.items.find((i) => i.id === x); return o && !isSealed(o); });
   const L = openLayer('', { onClose: () => { mergeDupes(); renderCurrent(); } });
   bindTilt(L.sheet);
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
@@ -1079,7 +1089,8 @@ function openItem(id) {
     const avail = detail && detail.variants;
     const vKeys = Object.keys(VARIANTS).filter((k) => !avail || avail[k] || it.variant === k);
     const isJa = it.lang === 'ja';
-    L.sheet.innerHTML = `${sheetHead(it.name, 'card')}
+    const pos = nav.indexOf(it.id);
+    L.sheet.innerHTML = `${sheetHead(it.name, 'card').replace('</h2>', `</h2>${pos >= 0 && nav.length > 1 ? `<span class="nav-pos">${pos + 1} di ${numFmt.format(nav.length)}</span>` : ''}`)}
       <div class="big-card">
         <div class="tilt">${imgTag(it.img, 'cimg', 'high', it.name)}<i class="glare" aria-hidden="true"></i></div>
         <div class="big-info">
@@ -1098,7 +1109,7 @@ function openItem(id) {
       <div class="field"><label for="i-place">Posizione</label><select id="i-place">${placeOptions(it.place)}</select></div>
       ${it.list ? '' : `<div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-qty="-1" aria-label="Una in meno">−</button><b>${it.qty || 1}</b><button class="mini-btn" data-qty="1" aria-label="Una in più">+</button></div></div>`}
       ${it.list === 'wish'
-        ? `<div class="field"><label for="i-max">Prezzo massimo (€)</label><input id="i-max" type="text" inputmode="decimal" placeholder="Per esempio 15" value="${it.max != null ? esc(String(it.max).replace('.', ',')) : ''}"><p class="hint">${maxHint(it, wishUnit(it))}</p></div>`
+        ? `<div class="field"><label for="i-max">Prezzo massimo (€)</label><input id="i-max" type="text" inputmode="decimal" placeholder="Per esempio 15" value="${it.max != null ? esc(String(it.max).replace('.', ',')) : ''}"><p class="hint">${maxHint(it)}</p></div>`
         : `<div class="field"><label for="i-paid">Prezzo (a copia, €)</label><input id="i-paid" type="text" inputmode="decimal" placeholder="Facoltativo" value="${it.paid != null ? esc(String(it.paid).replace('.', ',')) : ''}"></div>`}
       ${it.list ? '' : (() => { const sl = showcase(); return `<div class="field"><label>Vetrina</label><div class="chips vt-pick">${sl.map((o, i) => `<button class="chip${it.show === i + 1 && o === it ? ' on' : ''}" data-show="${i + 1}" aria-label="Posizione ${i + 1} della vetrina${o && o !== it ? ', ora c\'è ' + esc(o.name) : ''}">${o && o !== it && o.img ? imgTag(o.img, 'vt-mini', 'low', '') : ''}${i + 1}</button>`).join('')}</div></div>`; })()}
       ${it.list ? '' : `<div class="toggle-row"><span>Da scambiare</span><label class="switch"><input type="checkbox" id="i-trade"${it.trade ? ' checked' : ''}><i></i></label></div>`}
@@ -1109,12 +1120,39 @@ function openItem(id) {
     bindPlaceSelect(L.sheet.querySelector('#i-place'), (v) => { it.place = v; touch(); draw(); });
   };
   L.refresh = draw;
+  const load = () => {
+    const cur = it;
+    cardDetail(cur.lang, cur.card).then((d) => { if (d && it === cur) { detail = d; draw(); } }).catch(() => {});
+    // I prezzi salvati prima della v44 non hanno il codice Cardmarket né il «Da»: si chiedono subito.
+    const pc = prices[cur.card];
+    if (pc && pc.l === undefined && navigator.onLine) {
+      api(`${cur.lang === 'ja' ? 'ja' : 'en'}/cards/${encodeURIComponent(cur.card)}`).then((d) => { storePrice(cur.card, d && d.pricing); if (it === cur) draw(); }).catch(() => {});
+    }
+  };
   draw();
-  cardDetail(it.lang, it.card).then((d) => { if (d) { detail = d; draw(); } }).catch(() => {});
-  // I prezzi salvati prima della v44 non hanno il codice Cardmarket né il «Da»: si chiedono subito.
-  const pc = prices[it.card];
-  if (pc && pc.l === undefined && navigator.onLine) {
-    api(`${it.lang === 'ja' ? 'ja' : 'en'}/cards/${encodeURIComponent(it.card)}`).then((d) => { storePrice(it.card, d && d.pricing); draw(); }).catch(() => {});
+  load();
+  // Scorrimento: almeno 80 punti in orizzontale, molto più che in verticale, in meno di 0,7 secondi.
+  // Un movimento piccolo o lento sulla carta resta l'inclinazione; mentre si scrive in un campo non si cambia carta.
+  const go = (d) => {
+    const k = nav.indexOf(it.id) + d;
+    const next = k >= 0 && k < nav.length ? state.items.find((x) => x.id === nav[k]) : null;
+    if (!next) { if (!stillMotion()) L.sheet.animate([{ transform: 'none' }, { transform: `translateX(${-d * 14}px)` }, { transform: 'none' }], { duration: 220 }); return; }
+    it = next; detail = null; notesOpen = false;
+    L.sheet.scrollTop = 0;
+    draw();
+    load();
+    if (!stillMotion()) L.sheet.animate([{ transform: `translateX(${d * 70}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 200, easing: 'ease-out' });
+  };
+  if (nav.length > 1 && nav.includes(it.id)) {
+    let sw = null;
+    const typing = () => { const a = document.activeElement; return a && L.sheet.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
+    L.sheet.addEventListener('touchstart', (e) => { sw = e.touches.length === 1 && !typing() ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null; }, { passive: true });
+    L.sheet.addEventListener('touchend', (e) => {
+      if (!sw) return;
+      const p = e.changedTouches[0], dx = p.clientX - sw.x, dy = p.clientY - sw.y, dt = Date.now() - sw.t;
+      sw = null;
+      if (Math.abs(dx) >= 80 && Math.abs(dx) > Math.abs(dy) * 2 && dt < 700) go(dx < 0 ? 1 : -1);
+    }, { passive: true });
   }
   L.sheet.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-lang],[data-var],[data-cond],[data-qty],[data-act],[data-show]');
@@ -1154,17 +1192,19 @@ function openItem(id) {
   });
   L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'i-notes') { it.notes = e.target.value; touch(); } }, 400));
 }
-/* Desideri: il prezzo massimo. Ogni notte DR HUB confronta il «Da» di Cardmarket (o la tendenza, se manca) con questo numero
+/* Desideri: il prezzo massimo. Ogni notte DR HUB confronta il prezzo di wishCardPrice (tendenza o «Da», secondo la condizione) con questo numero
    e, se è sotto, manda l'avviso su Telegram (al massimo uno a settimana per carta). */
 function wishMark(it) {
   if (ownedOf(it.card).length) return `<span style="color:var(--red-dark);font-weight:600">Già in collezione</span>`;
   if (!it.max) return '';
-  const u = wishUnit(it);
-  return `<span>${u != null ? 'da ' + money(u) : '?'} <i class="maxmark${u != null && u <= it.max ? ' ok">sotto il max' : `">max ${money(it.max)}`}</i></span>`;
+  const { v: u, low } = wishCardPrice(it);
+  return `<span>${u != null ? (low ? 'da ' : '') + money(u) : '?'} <i class="maxmark${u != null && u <= it.max ? ' ok">sotto il max' : `">max ${money(it.max)}`}</i></span>`;
 }
-function maxHint(it, unit) {
+function maxHint(it) {
+  const { v: unit, low } = wishCardPrice(it);
   if (!it.max || unit == null) return '';
-  return unit <= it.max ? `<b class="ok">Oggi si trova da ${money(unit)}: è già sotto il massimo.</b>` : `Oggi si trova da ${money(unit)}: mancano ${money(unit - it.max)} per arrivare al massimo.`;
+  const today = low ? `Oggi si trova da ${money(unit)}` : `Oggi costa ${money(unit)}`;
+  return unit <= it.max ? `<b class="ok">${today}: è già sotto il massimo.</b>` : `${today}: mancano ${money(unit - it.max)} per arrivare al massimo.`;
 }
 async function removeItem(it, ask) {
   if (ask && !window.confirm(isSealed(it) ? `Eliminare ${it.name} dai sigillati?` : `Eliminare ${it.name} (${setNameOf(it)} ${it.n}) dalla collezione?`)) return;
@@ -4212,7 +4252,11 @@ function bind() {
   $('col-grid').addEventListener('click', (e) => {
     const f = e.target.closest('[data-vfree]');
     if (f) return openShowPicker(Number(f.dataset.vfree));
-    const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item);
+    const t = e.target.closest('[data-item]');
+    if (!t) return;
+    // In vetrina scorrono le carte della vetrina; altrimenti tutte quelle della lista, con ricerca, filtri e ordine.
+    const ids = $('screen-collection').classList.contains('vetrina') ? [...$('col-grid').querySelectorAll('[data-item]')].map((b) => b.dataset.item) : colList().map((i) => i.id);
+    openItem(t.dataset.item, ids);
   });
   $('install-box').addEventListener('click', installAction);
   $('col-view').addEventListener('click', () => { colView = colView === 'list' ? 'grid' : 'list'; setPref('colView', colView); colLimit = 120; renderCollection(); });
@@ -4223,7 +4267,7 @@ function bind() {
   $('totals').addEventListener('click', (e) => { if (e.target.closest('#tot-sets')) showScreen('sets'); else if (e.target.closest('#tot-val')) openValueHistory(); });
   $('sets-back').onclick = () => showScreen('collection');
   bindPhoto();
-  $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
+  $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item, [...$('wish-grid').querySelectorAll('[data-item]')].map((b) => b.dataset.item)); });
   document.querySelectorAll('.col-tabs').forEach((el) => el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');
     if (!b) return;
