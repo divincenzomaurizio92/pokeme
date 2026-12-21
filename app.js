@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 42;
+const APP_VERSION = 43;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -489,7 +489,7 @@ document.addEventListener('error', (e) => {
    Il prezzo è uguale per tutte le lingue e condizioni: è un valore indicativo. */
 function storePrice(id, pricing) {
   const cm = pricing && pricing.cardmarket;
-  prices[id] = cm ? { t: cm.trend || 0, a: cm.avg || 0, th: cm['trend-holo'] || 0, ah: cm['avg-holo'] || 0, at: Date.now() } : { at: Date.now() };
+  prices[id] = cm ? { t: cm.trend || 0, a: cm.avg || 0, th: cm['trend-holo'] || 0, ah: cm['avg-holo'] || 0, p: cm.idProduct || 0, at: Date.now() } : { at: Date.now() };
   savePrices();
 }
 function unitValue(it) {
@@ -523,6 +523,13 @@ function priceSoon(it) {
   const l = it.lang === 'ja' ? 'ja' : 'en';
   api(`${l}/cards/${encodeURIComponent(it.card)}`).then((d) => { storePrice(it.card, d && d.pricing); renderTotals(); }).catch(() => {});
 }
+
+/* Pagina Cardmarket della carta: con il codice prodotto (idProduct, da TCGdex) la pagina esatta, come fa Scryfall per Magic;
+   senza codice (carte senza prezzo, giapponesi dell'elenco di ripiego) la ricerca per nome. */
+const cmCardUrl = (it) => {
+  const p = prices[it.card];
+  return p && p.p ? `https://www.cardmarket.com/it/Pokemon/Products?idProduct=${p.p}` : cmUrl(it.name);
+};
 
 /* ================= COLLEZIONE: OPERAZIONI ================= */
 const itemKey = (i) => [i.card, i.lang, i.variant, i.cond, i.place || '', i.list || ''].join('|');
@@ -723,7 +730,7 @@ const HELP = {
     <li><b>Ripristina</b> rimette le schede cancellate dopo quel giorno e non tocca quelle aggiunte o cambiate dopo.</li></ul>`],
   card: ['La scheda della carta', `<ul>
     <li>Muovete il dito sulla carta per farla inclinare; toccatela per ingrandirla.</li>
-    <li>Il prezzo è quello di Cardmarket del giorno, a copia.</li>
+    <li>Il prezzo è quello di Cardmarket del giorno, a copia. Toccatelo per aprire la carta su Cardmarket; per le carte senza prezzo si apre la ricerca per nome.</li>
     <li>Nei desideri: il <b>prezzo massimo</b> fa arrivare il messaggio su Telegram quando il prezzo ci scende sotto.</li></ul>`],
   sbusto: ['Sbusto', `<ul>
     <li>Per le carte uscite da buste, blister, ETB o box.</li>
@@ -1072,7 +1079,7 @@ function openItem(id) {
             <div class="m">${esc(setNameOf(it))} · ${esc(it.n)}${s && s.official ? '/' + s.official : ''}${it.rarity ? ' · ' + esc(rarLabel(it.rarity)) : ''}</div>
             <div class="m">${esc(LANGS[it.lang])}</div>
           </div>
-          <div class="v"><span>Cardmarket</span><b class="price">${money(unit)}</b>${unit != null && (it.qty || 1) > 1 && !it.list ? `<span>a copia · ${money(unit * it.qty)} in tutto</span>` : ''}</div>
+          <a class="v cm-go" href="${esc(cmCardUrl(it))}" target="_blank" rel="noopener" aria-label="Apri su Cardmarket"><span>Cardmarket<i class="go" aria-hidden="true">↗</i></span><b class="price">${money(unit)}</b>${unit != null && (it.qty || 1) > 1 && !it.list ? `<span>a copia · ${money(unit * it.qty)} in tutto</span>` : ''}</a>
         </div>
         ${it.list ? `<div class="m">${esc(haveText(it.card) || "Non ce l'avete ancora")}</div>` : ''}
       </div>
@@ -1095,6 +1102,11 @@ function openItem(id) {
   L.refresh = draw;
   draw();
   cardDetail(it.lang, it.card).then((d) => { if (d) { detail = d; draw(); } }).catch(() => {});
+  // I prezzi salvati prima della v43 non hanno il codice Cardmarket: si chiede subito, per il collegamento diretto.
+  const pc = prices[it.card];
+  if (pc && pc.p === undefined && navigator.onLine) {
+    api(`${it.lang === 'ja' ? 'ja' : 'en'}/cards/${encodeURIComponent(it.card)}`).then((d) => { storePrice(it.card, d && d.pricing); draw(); }).catch(() => {});
+  }
   L.sheet.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-lang],[data-var],[data-cond],[data-qty],[data-act],[data-show]');
     if (!b) return;
