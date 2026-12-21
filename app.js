@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 34;
+const APP_VERSION = 35;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -643,7 +643,7 @@ const HELP = {
   bulk: ['Rinfusa', `<ul>
     <li>Per carte mischiate di espansioni diverse. Scrivete quello che leggete in basso sulla carta e Invio:
       <b>MEW 25</b> (codice e numero, dal 2023), <b>25/165</b> (numero e totale), <b>SWSH151</b> (promo) o il nome.</li>
-    <li>Toccate un simbolo in alto per <b>fissare l'espansione</b>: poi basta il numero.</li>
+    <li>Per <b>fissare l'espansione</b> scrivete solo il codice (per esempio <b>CRI</b>) e Invio, oppure toccate un simbolo in alto: poi basta il numero.</li>
     <li><b>R</b>: la prossima carta è Reverse.</li>
     <li>Le carte entrano in un <b>lotto</b>: con «Fine lotto» le rivedete per espansione e togliete quelle sbagliate.</li>
     <li><b>Sbusto</b>: prima di inserire le carte uscite da buste, ETB o box. Si sceglie l'espansione (poi basta il numero) e il prezzo, e alla fine vedete se ci avete guadagnato.</li></ul>`],
@@ -1551,7 +1551,7 @@ function renderBulk() {
     box.dataset.ready = '1';
     box.innerHTML = `<div class="sym-strip" id="bz-strip"></div>
       <div class="num-row bulk-row">
-        <input id="bz-in" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" placeholder="MEW 25 · 25/165 · nome" aria-label="Carta da aggiungere">
+        <input id="bz-in" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" placeholder="CRI 71 · CRI · 25/165 · nome" aria-label="Carta da aggiungere">
         <button class="btn ghost rev-btn" id="bz-rev" aria-label="La prossima carta è Reverse">R</button>
         <button class="btn primary" id="bz-go">Invio</button>
       </div>
@@ -1564,7 +1564,7 @@ function renderBulk() {
   const strip = bulkRecentSets();
   $('bz-strip').innerHTML = strip.length ? strip.map((s) => `<button class="sym-btn${rz.fixSet === s.id ? ' on' : ''}" data-fix="${esc(s.id)}" title="${esc(s.name)}">${s.symbol ? `<img src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}<span>${esc(s.name)}</span></button>`).join('') : '';
   const fs = rz.fixSet && setInfo(rz.fixSet);
-  $('bz-fix').innerHTML = fs ? `<div class="fixline">Fissata: <b>${esc(fs.name)}</b> <button class="btn ghost small" id="bz-unfix">Togli</button></div>` : '';
+  $('bz-fix').innerHTML = fs ? `<div class="fixline">Fissata: <b>${esc(fs.name)}</b>${setAbbr.get(fs.id) ? ` · ${esc(setAbbr.get(fs.id))}` : ''} <button class="btn ghost small" id="bz-unfix">Togli</button></div>` : '';
   $('bz-rev').classList.toggle('on', rz.rev);
   const tot = rz.session.reduce((s, e) => s + 1, 0);
   $('bz-sess').innerHTML = openBarHtml() + (tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="bz-end">Fine lotto</button></div></div>` : '');
@@ -1672,12 +1672,29 @@ async function resolveCard(q, opts = {}) {
   found = found.slice(0, 30);
   return found.length ? { many: found } : { none: 'Nessuna carta trovata.' };
 }
-async function bulkGo() {
+async function bulkGo(opts = {}) {
   const q = $('bz-in').value.trim();
   if (!q || rz.busy) return;
   const seq = ++rz.seq;
   rz.busy = true;
   try {
+    // Solo il codice stampato in basso a sinistra (CRI, DLR, MEW…): l'espansione resta fissata e poi basta il numero.
+    // Il codice vince sul nome (MEW = 151): sotto c'è il pulsante per cercare il Pokémon.
+    if (!opts.asName && /^(?=.*[a-z])[a-z0-9]{3}$/i.test(q)) {
+      const codes = await loadCodes().catch(() => null);
+      const s = ((codes && codes.get(q.toUpperCase())) || []).map((id) => setInfo(id)).filter(Boolean).sort((a, b) => (b.official || 0) - (a.official || 0))[0];
+      if (s) {
+        const prev = rz.fixSet;
+        rz.fixSet = s.id;
+        $('bz-in').value = '';
+        renderBulk();
+        const poke = typeof DEX_NAMES !== 'undefined' && DEX_NAMES.some((d) => d.toLowerCase() === q.toLowerCase());
+        const nice = q.charAt(0).toUpperCase() + q.slice(1).toLowerCase();
+        bulkMsg(`<p class="hint">${esc(q.toUpperCase())} è <b>${esc(s.name)}</b>: ora scrivete solo il numero.</p>${poke ? `<button class="btn ghost small" id="bz-asname" data-q="${esc(nice)}" data-prev="${esc(prev || '')}">Cercavi il Pokémon ${esc(nice)}?</button>` : ''}`);
+        $('bz-in').focus();
+        return;
+      }
+    }
     // Espansione fissata: basta il numero
     if (rz.fixSet && /^[a-z]*\d+[a-z]?$/i.test(q)) {
       const c = await findInSet(rz.fixSet, q);
@@ -1951,6 +1968,11 @@ function bindBulk() {
     if (id === 'bz-go') bulkGo();
     else if (id === 'bz-rev') { rz.rev = !rz.rev; renderBulk(); $('bz-in').focus(); }
     else if (id === 'bz-unfix') { rz.fixSet = null; renderBulk(); $('bz-in').focus(); }
+    else if (id === 'bz-asname') {
+      const b = e.target.closest('button');
+      rz.fixSet = b.dataset.prev || null; renderBulk();
+      $('bz-in').value = b.dataset.q; bulkGo({ asName: true });
+    }
     else if (id === 'bz-undo') bulkUndo();
     else if (id === 'bz-end') openBulkSummary();
   });
