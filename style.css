@@ -298,6 +298,10 @@ input[type=date] { width: 100%; padding: 10px 12px; border: 1.5px solid var(--li
 .flash .t { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 0.85rem; }
 .flash .t b { font-size: 1rem; }
 .flash .t span { color: var(--muted); }
+.flash .t .vnote { color: var(--red-dark); font-weight: 600; }
+.ph-rh { display: flex; flex-direction: column; gap: 4px; }
+.ph-side { align-items: center; }
+.ph-bar .ph-rh .rev-btn { flex: none; min-height: 0; height: 34px; padding: 0; min-width: 46px; }
 @keyframes flashIn { from { transform: scale(0.97); opacity: 0.4; } to { transform: none; opacity: 1; } }
 .lrow.static { cursor: default; }
 /* Riga che porta fuori dall'app (sito del negozio, Cardmarket): tutta toccabile tranne la ×. */

@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 36;
+const APP_VERSION = 37;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -644,13 +644,13 @@ const HELP = {
     <li>Per carte mischiate di espansioni diverse. Scrivete quello che leggete in basso sulla carta e Invio:
       <b>MEW 25</b> (codice e numero, dal 2023), <b>25/165</b> (numero e totale), <b>SWSH151</b> (promo) o il nome.</li>
     <li>Per <b>fissare l'espansione</b> scrivete solo il codice (per esempio <b>CRI</b>) e Invio, oppure toccate un simbolo in alto: poi basta il numero, e si apre la tastiera dei numeri. Con <b>ABC</b> tornate alle lettere per scrivere un altro codice.</li>
-    <li><b>R</b>: la prossima carta è Reverse.</li>
+    <li><b>R</b>: la prossima carta è Reverse. <b>H</b>: la prossima carta è Holo. Valgono per una sola carta.</li>
     <li>Le carte entrano in un <b>lotto</b>: con «Fine lotto» le rivedete per espansione e togliete quelle sbagliate.</li>
     <li><b>Sbusto</b>: prima di inserire le carte uscite da buste, ETB o box. Si sceglie l'espansione (poi basta il numero) e il prezzo, e alla fine vedete se ci avete guadagnato.</li></ul>`],
   photo: ['Foto · carte libere', `<ul>
     <li>Mettete la carta dentro il riquadro, con il <b>bordo in basso ben leggibile</b> (numero e simbolo), e toccate il pulsante rosso o l'inquadratura.</li>
     <li>Le carte tagliate dal bordo non vengono lette. Potete scattare di nuovo mentre legge.</li>
-    <li><b>Auto</b> scatta da solo quando la carta è ferma. <b>R</b>: le carte della prossima foto sono Reverse.</li>
+    <li><b>Auto</b> scatta da solo quando la carta è ferma. <b>R</b> e <b>H</b>: le carte della prossima foto sono Reverse o Holo.</li>
     <li>Con uno <b>Sbusto</b> o un'espansione fissata, le carte di quell'espansione si riconoscono meglio.</li>
     <li>Ogni foto costa qualche centesimo dai crediti di Claude: il totale è in Altro.</li></ul>`],
   album: ['Foto · pagina album 3×3', `<ul>
@@ -1516,7 +1516,7 @@ async function shareTrade() {
    «MEW 25» (codice e numero, dal 2023) · «25/165» (numero e totale) · «SWSH151» (promo) · nome del Pokémon.
    Con un simbolo fissato basta il numero. Le scelte di lingua, condizione e posizione sono quelle in alto. */
 let cardMode = pref('cardMode', 'set');
-const rz = { fixSet: null, rev: false, busy: false, last: null, session: pref('bulkSession', []), seq: 0 };
+const rz = { fixSet: null, rev: false, holo: false, busy: false, last: null, session: pref('bulkSession', []), seq: 0 };
 const saveBulkSession = () => setPref('bulkSession', rz.session);
 /* Codici stampati sulle carte di Scarlatto e Violetto e Megaevoluzione (MEW, PAF, MEG…). */
 let codeMap = null, codeLoading = null;
@@ -1554,6 +1554,7 @@ function renderBulk() {
         <input id="bz-in" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" placeholder="CRI 71 · CRI · 25/165 · nome" aria-label="Carta da aggiungere">
         <button class="btn ghost rev-btn" id="bz-abc" hidden>ABC</button>
         <button class="btn ghost rev-btn" id="bz-rev" aria-label="La prossima carta è Reverse">R</button>
+        <button class="btn ghost rev-btn" id="bz-holo" aria-label="La prossima carta è Holo">H</button>
         <button class="btn primary" id="bz-go">Invio</button>
       </div>
       <div id="bz-fix"></div>
@@ -1567,6 +1568,7 @@ function renderBulk() {
   const fs = rz.fixSet && setInfo(rz.fixSet);
   $('bz-fix').innerHTML = fs ? `<div class="fixline">Fissata: <b>${esc(fs.name)}</b>${setAbbr.get(fs.id) ? ` · ${esc(setAbbr.get(fs.id))}` : ''} <button class="btn ghost small" id="bz-unfix">Togli</button></div>` : '';
   $('bz-rev').classList.toggle('on', rz.rev);
+  $('bz-holo').classList.toggle('on', rz.holo);
   bulkKeys();
   const tot = rz.session.reduce((s, e) => s + 1, 0);
   $('bz-sess').innerHTML = openBarHtml() + (tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="bz-end">Fine lotto</button></div></div>` : '');
@@ -1584,7 +1586,7 @@ function bulkKeys() {
     // Il telefono cambia tastiera solo quando la casella riprende il fuoco.
     if (document.activeElement === i) { i.blur(); setTimeout(() => i.focus(), 40); }
   }
-  i.placeholder = num ? 'Numero, per esempio 71' : 'CRI 71 · CRI · 25/165 · nome';
+  i.placeholder = num ? 'Numero' : 'CRI 71 · CRI · 25/165 · nome';
   b.hidden = !rz.fixSet;
   b.textContent = num ? 'ABC' : '123';
   b.setAttribute('aria-label', num ? 'Tastiera con le lettere' : 'Tastiera dei numeri');
@@ -1731,14 +1733,17 @@ async function bulkGo(opts = {}) {
     rz.busy = false;
   }
 }
-/* Aggiunge una carta al lotto. opts: { lang, rev, quiet } (quiet = dalla foto: niente anteprima della Rinfusa). */
+/* Aggiunge una carta al lotto. opts: { lang, rev, quiet } (quiet = dalla foto: niente anteprima della Rinfusa).
+   rev: true = Reverse, 'holo' = Holo (tasti R e H, valgono per una carta). */
 async function bulkAdd(c, setId, opts = {}) {
   const lang = opts.lang || (add.lang === 'ja' ? 'it' : add.lang);
   let d = null;
   try { d = await Promise.race([cardDetail(lang, c.id), new Promise((r) => setTimeout(() => r(null), 2500))]); } catch (e) { d = null; }
   const avail = d && d.variants;
-  const rev = opts.rev !== undefined ? opts.rev : rz.rev;
-  const variant = rev && (!avail || avail.reverse) ? 'reverse' : defaultVariant(d, add.vfix);
+  const rev = opts.rev !== undefined ? opts.rev : rz.holo ? 'holo' : rz.rev;
+  const want = rev === 'holo' ? 'holo' : rev ? 'reverse' : null;
+  const variant = want && (!avail || avail[want]) ? want : defaultVariant(d, add.vfix);
+  const note = want && variant !== want ? `Questa carta non esiste ${want === 'holo' ? 'olografica' : 'Reverse'}: inserita ${VARIANTS[variant] || variant}.` : '';
   const card = { ...c, setId, rarity: d && d.rarity, category: d && d.category, dex: d && d.dex };
   const r = addCard(card, { lang, variant, cond: add.cond, place: add.dest ? '' : add.place, list: add.dest });
   rz.session.push({ id: r.item.id, setId, n: c.n });
@@ -1746,9 +1751,10 @@ async function bulkAdd(c, setId, opts = {}) {
   const recentSets = pref('recentSets', []).filter((x) => !(x.id === setId && x.g === 'x'));
   recentSets.unshift({ id: setId, g: 'x' });
   setPref('recentSets', recentSets.slice(0, 8));
-  if (opts.rev === undefined) rz.rev = false;
+  if (opts.rev === undefined) { rz.rev = false; rz.holo = false; }
+  r.note = note;
   renderTotals();
-  if (opts.quiet) return { c, setId, variant, item: r.item, merged: r.merged };
+  if (opts.quiet) return { c, setId, variant, item: r.item, merged: r.merged, note };
   rz.last = { id: r.item.id, merged: r.merged };
   $('bz-last').innerHTML = flashHtml(c, setId, variant, r, 'bz-undo');
   const fl = $('bz-last').firstElementChild;
@@ -1761,7 +1767,7 @@ async function bulkAdd(c, setId, opts = {}) {
 }
 function flashHtml(c, setId, variant, r, undoId) {
   const s = setInfo(setId) || {};
-  return `<div class="flash">${imgTag(c.img, 'cimg', 'low', c.name)}<div class="t"><b>${esc(c.name)}</b><span>${esc(s.name || setId)} · ${esc(c.n)}${s.official ? '/' + s.official : ''}</span><span>${esc(VARIANTS[variant])}${r.merged ? ' · già presente: ora ×' + (r.item.qty || 1) : ''}</span></div><button class="btn ghost small" ${undoId.startsWith('ph:') ? `data-phundo="${esc(undoId.slice(3))}"` : `id="${undoId}"`}>Annulla</button></div>`;
+  return `<div class="flash">${imgTag(c.img, 'cimg', 'low', c.name)}<div class="t"><b>${esc(c.name)}</b><span>${esc(s.name || setId)} · ${esc(c.n)}${s.official ? '/' + s.official : ''}</span><span>${esc(VARIANTS[variant])}${r.merged ? ' · già presente: ora ×' + (r.item.qty || 1) : ''}</span>${r.note ? `<span class="vnote">${esc(r.note)}</span>` : ''}</div><button class="btn ghost small" ${undoId.startsWith('ph:') ? `data-phundo="${esc(undoId.slice(3))}"` : `id="${undoId}"`}>Annulla</button></div>`;
 }
 /* Toglie una copia aggiunta dal lotto (l'ultima con quell'id). */
 function undoBulkItem(id) {
@@ -1986,7 +1992,8 @@ function bindBulk() {
     }
     const id = e.target.closest('button') && e.target.closest('button').id;
     if (id === 'bz-go') bulkGo();
-    else if (id === 'bz-rev') { rz.rev = !rz.rev; renderBulk(); $('bz-in').focus(); }
+    else if (id === 'bz-rev') { rz.rev = !rz.rev; if (rz.rev) rz.holo = false; renderBulk(); $('bz-in').focus(); }
+    else if (id === 'bz-holo') { rz.holo = !rz.holo; if (rz.holo) rz.rev = false; renderBulk(); $('bz-in').focus(); }
     else if (id === 'bz-abc') { rz.abc = !rz.abc; $('bz-in').focus(); bulkKeys(); }
     else if (id === 'bz-unfix') { rz.fixSet = null; bulkMsg(''); renderBulk(); $('bz-in').focus(); }
     else if (id === 'bz-asname') {
@@ -2015,7 +2022,7 @@ async function loadPhQueue() {
 }
 function savePhQueue() { if (idb) idbPut('kv', 'phQueue', cam.queue); }
 function enqueuePhoto(b64, rev) {
-  cam.queue.push({ b64, rev: !!rev, fonte: cam.fonte || '', mode: cam.mode, at: Date.now() });
+  cam.queue.push({ b64, rev: rev === 'holo' ? 'holo' : !!rev, fonte: cam.fonte || '', mode: cam.mode, at: Date.now() });
   savePhQueue();
   toast(`Senza rete: foto in coda (${cam.queue.length}). Parte da sola quando torna la connessione.`);
   if (screen === 'add') renderPhoto();
@@ -2137,7 +2144,7 @@ function renderPhoto() {
       <div class="ph-cam" id="ph-cam"><video id="ph-video" playsinline muted autoplay></video><div class="ph-frame"></div><div class="ph-grid" id="ph-grid">${'<i></i>'.repeat(9)}</div>
         <div class="ph-busy" id="ph-busy" hidden></div></div>
       <div class="ph-bar">
-        <div class="ph-side"><button class="btn ghost rev-btn" id="ph-rev" aria-label="Le carte della prossima foto sono Reverse">R</button><button class="btn ghost auto-btn" id="ph-auto" aria-label="Scatto automatico">Auto</button></div>
+        <div class="ph-side"><div class="ph-rh"><button class="btn ghost rev-btn" id="ph-rev" aria-label="Le carte della prossima foto sono Reverse">R</button><button class="btn ghost rev-btn" id="ph-holo" aria-label="Le carte della prossima foto sono Holo">H</button></div><button class="btn ghost auto-btn" id="ph-auto" aria-label="Scatto automatico">Auto</button></div>
         <button class="shutter" id="ph-shot" aria-label="Scatta"></button>
         <div class="ph-side right"><label class="btn ghost small ph-file">Dalla galleria<input type="file" id="ph-file" accept="image/*" hidden></label></div>
       </div>
@@ -2147,12 +2154,14 @@ function renderPhoto() {
       <div id="ph-sess"></div>`;
   }
   $('ph-rev').classList.toggle('on', rz.rev);
+  $('ph-holo').classList.toggle('on', rz.holo);
   $('ph-auto').classList.toggle('on', auto.on);
   $('ph-cam').classList.toggle('auto', auto.on);
   const album = cam.mode === 'album';
   for (const b of $('ph-mode').querySelectorAll('button')) b.classList.toggle('on', b.dataset.pm === cam.mode);
   $('ph-cam').classList.toggle('album', album);
   $('ph-rev').setAttribute('aria-label', album ? 'Le carte di questa pagina sono Reverse' : 'Le carte della prossima foto sono Reverse');
+  $('ph-holo').setAttribute('aria-label', album ? 'Le carte di questa pagina sono Holo' : 'Le carte della prossima foto sono Holo');
   const busy = $('ph-busy');
   busy.hidden = !cam.pending;
   busy.textContent = cam.pending ? (cam.pending === 1 ? (album ? 'Leggo la pagina…' : 'Leggo la foto…') : `Leggo ${cam.pending} foto…`) : '';
@@ -2327,8 +2336,8 @@ function snapVideo(v) {
 /* Legge una foto e fa entrare le carte. Ritorna false solo se la foto non è partita per la rete (resta in coda). */
 async function shoot(b64, zoom, opts = {}) {
   const album = Array.isArray(b64);
-  const rev = opts.queued ? opts.rev : rz.rev;
-  if (!opts.queued) rz.rev = false;
+  const rev = opts.queued ? opts.rev : rz.holo ? 'holo' : rz.rev;
+  if (!opts.queued) { rz.rev = false; rz.holo = false; }
   if (!opts.queued && !navigator.onLine && cloudUser) { enqueuePhoto(b64, rev); return true; }
   cam.pending++; countScan(); renderPhoto();
   let sent = true;
@@ -2388,7 +2397,7 @@ async function shoot(b64, zoom, opts = {}) {
     for (let k = 0; k < read.length; k++) {
       const r = res[k], x = read[k], lang = x.lingua === 'en' ? 'en' : 'it', pos = album ? x.tasca : 0;
       if (!album && read.length > 1 && someOk && !(r.one && r.ok) && !hasNumber(x)) continue;
-      if (r.one && r.ok && inPile.has(r.one.setId + '|' + normNum(r.one.c.n))) cam.blocks.push({ dup: { c: r.one.c, setId: r.one.setId, variant: rev ? 'reverse' : 'normal' }, lang, rev, pos });
+      if (r.one && r.ok && inPile.has(r.one.setId + '|' + normNum(r.one.c.n))) cam.blocks.push({ dup: { c: r.one.c, setId: r.one.setId, variant: rev === 'holo' ? 'holo' : rev ? 'reverse' : 'normal' }, lang, rev, pos });
       else if (r.one && r.ok) { const a = await bulkAdd(r.one.c, r.one.setId, { quiet: true, rev, lang }); added.push(a); inPile.add(r.one.setId + '|' + normNum(r.one.c.n)); }
       else cam.blocks.push({ read: readLabel(x), unsure: !x.sicura, lang, rev, pos, many: r.many, none: r.none, q: readQueries(x)[0] || '' });
     }
@@ -2559,7 +2568,8 @@ function bindPhoto() {
     if (drop) { cam.blocks.splice(Number(drop.dataset.blkdrop), 1); renderPhoto(); return; }
     const id = e.target.closest('button') && e.target.closest('button').id;
     if (id === 'ph-shot' || (e.target.closest('#ph-cam') && cam.stream)) shootNow();
-    else if (id === 'ph-rev') { rz.rev = !rz.rev; renderPhoto(); }
+    else if (id === 'ph-rev') { rz.rev = !rz.rev; if (rz.rev) rz.holo = false; renderPhoto(); }
+    else if (id === 'ph-holo') { rz.holo = !rz.holo; if (rz.holo) rz.rev = false; renderPhoto(); }
     else if (id === 'ph-auto') {
       auto.on = !auto.on; setPref('phAuto', auto.on); auto.last = null; auto.empty = [];
       toast(auto.on ? 'Scatto automatico: tieni ferma la carta un secondo e scatta da solo.' : 'Scatto automatico spento.');
