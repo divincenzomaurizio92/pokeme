@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 41;
+const APP_VERSION = 42;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -927,8 +927,8 @@ function setShow(it, k) {
 }
 function showcaseHtml(slots) {
   return slots.map((it, i) => it
-    ? `<button class="tile vt" data-item="${esc(it.id)}">${imgTag(it.img, 'img', 'low', it.name)}${it.img && isRare(it) ? '<i class="holo" aria-hidden="true"></i>' : ''}<div class="cap"><span>${itemValue(it) != null ? money(itemValue(it)) : '&nbsp;'}</span></div></button>`
-    : `<button class="tile vt free" data-vfree="${i + 1}"><div class="vt-empty"><b>${i + 1}</b><span>Libera</span></div><div class="cap"><span>&nbsp;</span></div></button>`).join('');
+    ? `<button class="tile vt" data-item="${esc(it.id)}">${imgTag(it.img, 'img', 'low', it.name)}${it.img && isRare(it) ? '<i class="holo" aria-hidden="true"></i>' : ''}</button>`
+    : `<button class="tile vt free" data-vfree="${i + 1}"><div class="vt-empty"><b>${i + 1}</b><span>Libera</span></div></button>`).join('');
 }
 /* Posizione libera: si sceglie la carta dall'elenco della collezione. */
 function openShowPicker(k) {
