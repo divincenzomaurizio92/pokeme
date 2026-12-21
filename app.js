@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 33;
+const APP_VERSION = 34;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -323,13 +323,33 @@ const CLASSIC = new Map([
   ['029', 'ecard2', '149', 147, 'ecard/ecard2/149'],
   ['030', 'sv02', '203', 193, 'sv/sv02/203'],
 ].map(([n, set, num, tot, img]) => [`${CLASSIC_SET}-${n}`, { n, set, num, tot, img: 'https://assets.tcgdex.net/en/' + img }]));
-/* Immagine di ripiego per una Classica senza immagine: «classic:» la fa mostrare con il bordo dorato. Quando TCGdex avrà l'immagine vera, vince quella. */
+/* Immagini di Limitless TCG (limitlesstcg.com) per le carte che TCGdex non ha ancora: promo MEP, Classiche, espansioni appena uscite.
+   «ltc:CODICE/CODICE_NUM_R» diventa …_IT_SM.png (griglia) o …_IT_LG.png (zoom); se manca l'italiano si prova l'inglese.
+   CODICE è il codice ufficiale dell'espansione (DLR, MEP…), che TCGdex dà nei dettagli dell'espansione (loadCodes).
+   Le Classiche su Limitless sono «30C» con numeri CC1–CC30, in ordine di uscita: CLASSIC_LTC[n-1] = numero CC della Classica n
+   (abbinate per nome il 21/12/2026: 001 Charizard = CC2, 014 Pikachu = CC1, 019/020 Darkrai & Cresselia = CC16/CC17). */
+const LTC = 'https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/';
+const CLASSIC_LTC = [2, 8, 11, 20, 3, 9, 5, 25, 22, 13, 14, 27, 24, 1, 4, 19, 23, 15, 16, 17, 18, 12, 21, 6, 10, 28, 29, 26, 7, 30];
+const setAbbr = new Map();
+function ltcBase(c) {
+  const m = String(c.id || '').match(/^(.+)-([^-]+)$/);
+  if (!m) return '';
+  if (m[1] === CLASSIC_SET) { const k = CLASSIC_LTC[Number(m[2]) - 1]; return k ? `ltc:30C/30C_CC${k}_R` : ''; }
+  const code = setAbbr.get(m[1]);
+  return code && /^\d+$/.test(m[2]) ? `ltc:${code}/${code}_${m[2].padStart(3, '0')}_R` : '';
+}
+/* Immagine di ripiego per una carta senza immagine: prima Limitless; per le Classiche, se non basta, l'originale con il bordo dorato («classic:»).
+   Quando TCGdex avrà l'immagine vera, vince quella. */
 function withClassic(c) {
   if (!c || c.img) return c;
+  const l = ltcBase(c);
+  if (l) return { ...c, img: l };
   const k = CLASSIC.get(c.id);
   return k ? { ...c, img: 'classic:' + k.img } : c;
 }
 const isClassicImg = (x) => String(x || '').startsWith('classic:');
+const isLtcImg = (x) => String(x || '').startsWith('ltc:');
+const isStandIn = (x) => isClassicImg(x) || isLtcImg(x);
 function slimSet(d) {
   return {
     id: d.id, name: d.name, serie: (d.serie && d.serie.id) || '',
@@ -397,7 +417,12 @@ async function searchCards(lang, q) {
 }
 
 /* Immagini: se manca quella nella lingua scelta si prova l'inglese, poi un riquadro col nome. */
-function imgSrc(base, q) { return base ? `${String(base).replace(/^classic:/, '')}/${q || 'low'}.webp` : ''; }
+function imgSrc(base, q) {
+  if (!base) return '';
+  const b = String(base);
+  if (isLtcImg(b)) return `${LTC}${b.slice(4)}_IT_${q === 'high' ? 'LG' : 'SM'}.png`;
+  return `${b.replace(/^classic:/, '')}/${q || 'low'}.webp`;
+}
 function imgTag(base, cls, q, alt) {
   return base
     ? `<img class="${cls}${isClassicImg(base) ? ' classic-img' : ''}" src="${esc(imgSrc(base, q))}" loading="lazy" decoding="async" alt="${esc(alt || '')}" data-fb="1">`
@@ -412,6 +437,7 @@ document.addEventListener('error', (e) => {
     t.src = t.src.replace(/assets\.tcgdex\.net\/(it|ja)\//, 'assets.tcgdex.net/en/');
     return;
   }
+  if (t.dataset.fb === '1' && t.src.includes('_R_IT_')) { t.dataset.fb = '2'; t.src = t.src.replace('_R_IT_', '_R_EN_'); return; }
   const div = document.createElement('div');
   div.className = t.className + ' noimg';
   if (!(t.classList.contains('sym') || t.classList.contains('sym-mini'))) {
@@ -499,15 +525,16 @@ function addCard(card, o) {
 /* Numero di Pokédex di una carta: solo se raffigura un solo Pokémon (le carte con due Pokémon non contano). */
 function dexNumber(list) { return Array.isArray(list) && list.length === 1 ? Number(list[0]) || 0 : 0; }
 /* Completa rarità, tipo, immagine e numero di Pokédex quando arrivano i dettagli della carta. */
-const needsEnrich = (it) => !isSealed(it) && (!it.rarity || !it.category || !it.img || isClassicImg(it.img) || it.dex === undefined);
+const needsEnrich = (it) => !isSealed(it) && (!it.rarity || !it.category || !it.img || isStandIn(it.img) || it.dex === undefined);
 async function enrich(it) {
   if (!needsEnrich(it)) return;
   try {
     const d = await cardDetail(it.lang, it.card);
     if (!d) return;
     let ch = false;
-    // L'immagine di ripiego delle Classiche («classic:») lascia il posto a quella vera appena il catalogo la ha.
-    for (const [k, v] of [['rarity', d.rarity], ['category', d.category], ['img', d.img]]) if (v && v !== it[k] && (!it[k] || (k === 'img' && isClassicImg(it[k]) && !isClassicImg(v)))) { it[k] = v; ch = true; }
+    // Le immagini di ripiego lasciano il posto a una migliore: «classic:» a Limitless o a TCGdex, Limitless a TCGdex appena il catalogo la ha.
+    const better = (a, b) => isClassicImg(a) ? !isClassicImg(b) : isLtcImg(a) ? !isStandIn(b) : false;
+    for (const [k, v] of [['rarity', d.rarity], ['category', d.category], ['img', d.img]]) if (v && v !== it[k] && (!it[k] || (k === 'img' && better(it[k], v)))) { it[k] = v; ch = true; }
     if (it.dex === undefined && Array.isArray(d.dex)) { it.dex = dexNumber(d.dex); ch = true; }
     if (ch) saveState();
   } catch (e) { /* riprova più avanti */ }
@@ -1505,7 +1532,7 @@ function loadCodes() {
       return out;
     });
     codeMap = new Map();
-    for (const [c, id] of list) { if (!codeMap.has(c)) codeMap.set(c, []); codeMap.get(c).push(id); }
+    for (const [c, id] of list) { if (!codeMap.has(c)) codeMap.set(c, []); codeMap.get(c).push(id); setAbbr.set(id, c); }
     return codeMap;
   })().finally(() => { codeLoading = null; });
   return codeLoading;
@@ -3402,10 +3429,10 @@ function binderOf(n) {
 }
 /* Tutte le carte esistenti di un Pokémon (catalogo inglese, il più completo), dalla più recente. */
 async function dexCards(n) {
-  const list = await cached('dex2:' + n, 14 * DAY, async () => {
+  const list = (await cached('dex3:' + n, 14 * DAY, async () => {
     const d = await api(`en/cards?dexId=eq:${n}`);
-    return (d || []).map((c) => withClassic({ id: c.id, n: c.localId, name: itName(c.name), img: c.image || '' }));
-  });
+    return (d || []).map((c) => ({ id: c.id, n: c.localId, name: itName(c.name), img: c.image || '' }));
+  })).map(withClassic);
   const dex = [n];
   const ix = await loadIndex('x');
   return list
@@ -3806,7 +3833,7 @@ function bindTilt(root) {
     if (!t || moved > 12) return;
     const img = t.querySelector('img');
     const src = (img && (img.currentSrc || img.src)) || '';
-    if (src) openZoom(src.replace(/\/(low|high)\.webp$/, '/high.webp'));
+    if (src) openZoom(src.replace(/\/(low|high)\.webp$/, '/high.webp').replace(/_SM\.png$/, '_LG.png'));
   });
   const end = (e) => {
     const t = (start && start.t) || card(e);
@@ -4083,6 +4110,11 @@ async function init() {
   loadIndex('x').then(() => { if (msBase && !msBase.sets) msBase = msSnapshot(); renderCurrent(); }).catch(() => {});
   if (state.items.some((i) => i.lang === 'ja')) loadIndex('ja').then(() => renderCurrent()).catch(() => {});
   setTimeout(() => { refreshPrices(false); enrichMissing(); }, 2500);
+  // Con i codici delle espansioni si completano le carte senza immagine (Limitless): poi si riprova a completarle.
+  loadCodes().then(() => {
+    const again = () => { if (enrichBusy) return setTimeout(again, 1500); enrichTried.clear(); enrichMissing().then(() => renderCurrent()); };
+    setTimeout(again, 3000);
+  }).catch(() => {});
   setTimeout(() => loadShops().then(() => { if (['collection', 'wish', 'shops'].includes(screen)) renderCurrent(); }), 3500);
   checkUpdate();
   // I file dell'app restano sul telefono: si apre anche senza rete (sw.js).
