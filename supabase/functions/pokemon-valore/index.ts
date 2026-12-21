@@ -1,11 +1,11 @@
-// PokeME · funzione «pokemon-valore» (20/12/2026).
+// PokeME · funzione «pokemon-valore» (21/12/2026: i Desideri usano il «Da» di Cardmarket).
 // La chiama pg_cron ogni ora con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»), e decide da sola cosa fare:
 //  · di notte, dalle 5 (ora di Roma), una volta al giorno: valore della collezione in pokemon_value_history
 //    (carte con i prezzi Cardmarket da TCGdex, come nell'app; sigillati: prezzo Cardmarket del prodotto collegato, poi negozi collegati
 //    solo se disponibili, poi valore scritto a mano, poi prezzo pagato). Prima scarica il listino Cardmarket dei sigillati
 //    (file pubblici di Cardmarket, aggiornati verso le 3) e lo salva in pokemon_cm_sealed, che l'app usa per collegarli;
 //    e avvisi sulle carte (in pokemon_alerts: le manda pokemon-negozi, di notte restano per le 8), al massimo uno per carta a settimana:
-//    📈 salita molto, 📉 crollata (solo carte da almeno 10 €; lo stesso per i sigillati collegati a Cardmarket), 🎯 desiderio sotto il prezzo massimo scritto nell'app,
+//    📈 salita molto, 📉 crollata (solo carte da almeno 10 €; lo stesso per i sigillati collegati a Cardmarket), 🎯 desiderio con l'offerta più bassa («Da», se manca la tendenza) sotto il prezzo massimo scritto nell'app,
 //    📗 desiderio di un Pokémon che manca nel Pokédex sceso di prezzo (almeno −15% e −1 € in una settimana);
 //  · la domenica dalle 5: la copia di sicurezza di carte, sigillati e impostazioni in pokemon_backups (si tengono le ultime 8);
 //  · la domenica dalle 20: il riepilogo della settimana su Telegram (carte, Pokémon nuovi, valore, carte salite, offerte dei negozi).
@@ -73,6 +73,7 @@ const wishCards = (items: any[]) => wishAll(items).filter((i) => Number(i.max) >
 const priceKey = (i: any) => `${i.card}|${i.variant === "reverse" ? "r" : "n"}`;
 
 // Prezzi Cardmarket da TCGdex, come nell'app: «reverse» usa il prezzo reverse holo, le altre quello della carta.
+// Con «l:» davanti il «Da» (offerta più bassa, di qualsiasi lingua e condizione): solo per i Desideri, non si salva nello storico.
 async function cardPrices(cards: any[]) {
   const ids = [...new Set(cards.map((i) => (i.lang === "ja" ? "ja|" : "en|") + i.card))];
   const raw = new Map<string, any>();
@@ -93,6 +94,8 @@ async function cardPrices(cards: any[]) {
     if (!cm) continue;
     const v = i.variant === "reverse" ? (cm["trend-holo"] || cm["avg-holo"]) : (cm.trend || cm.avg);
     if (v) prices[priceKey(i)] = Math.round(v * 100) / 100;
+    const lo = i.variant === "reverse" ? cm["low-holo"] : cm.low;
+    if (lo) prices["l:" + priceKey(i)] = Math.round(lo * 100) / 100;
   }
   return prices;
 }
@@ -210,11 +213,11 @@ async function night(col: string, day: string, dry: boolean) {
       }
     }
   }
-  // Desideri: il prezzo Cardmarket di oggi è sotto il prezzo massimo scritto nell'app.
+  // Desideri: l'offerta più bassa di oggi su Cardmarket («Da»; se manca, la tendenza) è sotto il prezzo massimo scritto nell'app.
   for (const i of wishes) {
-    const b = all[priceKey(i)], max = Number(i.max);
+    const lo = all["l:" + priceKey(i)], b = lo || all[priceKey(i)], max = Number(i.max);
     if (!b || b > max) continue;
-    const txt = `🎯 ${label(i)} è sotto il vostro prezzo massimo: oggi ${money(b)} (massimo ${money(max)})\n${cmLink(i.name)}`;
+    const txt = `🎯 ${label(i)} è sotto il vostro prezzo massimo: oggi ${lo ? "si trova da" : "costa"} ${money(b)} (massimo ${money(max)})\n${cmLink(i.name)}`;
     wished.push(txt);
     if (!dry) await addAlert("wish", `wish:${col}:${i.id}:${week}`, txt);
   }

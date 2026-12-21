@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 43;
+const APP_VERSION = 44;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -486,10 +486,11 @@ document.addEventListener('error', (e) => {
 
 /* ================= PREZZI (Cardmarket, tramite TCGdex) =================
    «Reverse» usa il prezzo della versione reverse holo; tutte le altre il prezzo della carta.
-   Il prezzo è uguale per tutte le lingue e condizioni: è un valore indicativo. */
+   Il prezzo è uguale per tutte le lingue e condizioni: è un valore indicativo.
+   «Da» (l, lh) è l'offerta più bassa su Cardmarket, di qualsiasi lingua e condizione: serve ai Desideri, non al valore. */
 function storePrice(id, pricing) {
   const cm = pricing && pricing.cardmarket;
-  prices[id] = cm ? { t: cm.trend || 0, a: cm.avg || 0, th: cm['trend-holo'] || 0, ah: cm['avg-holo'] || 0, p: cm.idProduct || 0, at: Date.now() } : { at: Date.now() };
+  prices[id] = cm ? { t: cm.trend || 0, a: cm.avg || 0, th: cm['trend-holo'] || 0, ah: cm['avg-holo'] || 0, l: cm.low || 0, lh: cm['low-holo'] || 0, p: cm.idProduct || 0, at: Date.now() } : { l: 0, p: 0, at: Date.now() };
   savePrices();
 }
 function unitValue(it) {
@@ -498,6 +499,13 @@ function unitValue(it) {
   const v = it.variant === 'reverse' ? (p.th || p.ah) : (p.t || p.a);
   return v || null;
 }
+/* «Da»: l'offerta più bassa su Cardmarket (per le Reverse quella della reverse, che spesso manca). */
+function lowValue(it) {
+  const p = prices[it.card];
+  return p ? (it.variant === 'reverse' ? p.lh : p.l) || null : null;
+}
+/* Il prezzo dei Desideri: il «Da» se c'è, altrimenti la tendenza. */
+function wishUnit(it) { return lowValue(it) ?? unitValue(it); }
 function itemValue(it) { const u = unitValue(it); return u == null ? null : u * (it.qty || 1); }
 let pricesBusy = false;
 async function refreshPrices(force) {
@@ -668,7 +676,7 @@ const HELP = {
   wish: ['Desideri', `<ul>
     <li><b>Carte</b>: da Espansioni, o dalla ricerca in Aggiungi, toccate una carta e scegliete «Nei desideri».</li>
     <li><b>Sigillati</b>: in Negozi toccate un prodotto e scegliete «Avvisami».</li>
-    <li>Nella scheda di una carta scrivete il <b>prezzo massimo</b>: quando il prezzo Cardmarket ci scende sotto arriva un messaggio su Telegram alle 8, al massimo uno a settimana.</li>
+    <li>Nella scheda di una carta scrivete il <b>prezzo massimo</b>: quando l'offerta più bassa di Cardmarket («da») ci scende sotto arriva un messaggio su Telegram alle 8, al massimo uno a settimana.</li>
     <li>«L'ho preso» la sposta nella collezione.</li></ul>`],
   trade: ['Scambi', `<ul>
     <li>Nella scheda di una carta attivate <b>«Da scambiare»</b>. I doppioni li trovate in Collezione → Filtri.</li>
@@ -731,7 +739,8 @@ const HELP = {
   card: ['La scheda della carta', `<ul>
     <li>Muovete il dito sulla carta per farla inclinare; toccatela per ingrandirla.</li>
     <li>Il prezzo è quello di Cardmarket del giorno, a copia. Toccatelo per aprire la carta su Cardmarket; per le carte senza prezzo si apre la ricerca per nome.</li>
-    <li>Nei desideri: il <b>prezzo massimo</b> fa arrivare il messaggio su Telegram quando il prezzo ci scende sotto.</li></ul>`],
+    <li><b>«da»</b> è l'offerta più bassa su Cardmarket: può essere una copia rovinata o in un'altra lingua, e non comprende la spedizione. Per questo il valore della collezione usa il prezzo sopra.</li>
+    <li>Nei desideri: il <b>prezzo massimo</b> fa arrivare il messaggio su Telegram quando il «da» ci scende sotto.</li></ul>`],
   sbusto: ['Sbusto', `<ul>
     <li>Per le carte uscite da buste, blister, ETB o box.</li>
     <li>Scegliete l'<b>espansione</b>: resta fissata e per ogni carta basta il numero. Per una carta di un'altra espansione toccate «Togli» accanto all'espansione fissata.</li>
@@ -1079,7 +1088,7 @@ function openItem(id) {
             <div class="m">${esc(setNameOf(it))} · ${esc(it.n)}${s && s.official ? '/' + s.official : ''}${it.rarity ? ' · ' + esc(rarLabel(it.rarity)) : ''}</div>
             <div class="m">${esc(LANGS[it.lang])}</div>
           </div>
-          <a class="v cm-go" href="${esc(cmCardUrl(it))}" target="_blank" rel="noopener" aria-label="Apri su Cardmarket"><span>Cardmarket<i class="go" aria-hidden="true">↗</i></span><b class="price">${money(unit)}</b>${unit != null && (it.qty || 1) > 1 && !it.list ? `<span>a copia · ${money(unit * it.qty)} in tutto</span>` : ''}</a>
+          <a class="v cm-go" href="${esc(cmCardUrl(it))}" target="_blank" rel="noopener" aria-label="Apri su Cardmarket"><span>Cardmarket<i class="go" aria-hidden="true">↗</i></span><b class="price">${money(unit)}</b>${unit != null && (it.qty || 1) > 1 && !it.list ? `<span>a copia · ${money(unit * it.qty)} in tutto</span>` : ''}${lowValue(it) != null ? `<span class="cm-low">da ${money(lowValue(it))}</span>` : ''}</a>
         </div>
         ${it.list ? `<div class="m">${esc(haveText(it.card) || "Non ce l'avete ancora")}</div>` : ''}
       </div>
@@ -1089,7 +1098,7 @@ function openItem(id) {
       <div class="field"><label for="i-place">Posizione</label><select id="i-place">${placeOptions(it.place)}</select></div>
       ${it.list ? '' : `<div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-qty="-1" aria-label="Una in meno">−</button><b>${it.qty || 1}</b><button class="mini-btn" data-qty="1" aria-label="Una in più">+</button></div></div>`}
       ${it.list === 'wish'
-        ? `<div class="field"><label for="i-max">Prezzo massimo (€)</label><input id="i-max" type="text" inputmode="decimal" placeholder="Per esempio 15" value="${it.max != null ? esc(String(it.max).replace('.', ',')) : ''}"><p class="hint">${maxHint(it, unit)}</p></div>`
+        ? `<div class="field"><label for="i-max">Prezzo massimo (€)</label><input id="i-max" type="text" inputmode="decimal" placeholder="Per esempio 15" value="${it.max != null ? esc(String(it.max).replace('.', ',')) : ''}"><p class="hint">${maxHint(it, wishUnit(it))}</p></div>`
         : `<div class="field"><label for="i-paid">Prezzo (a copia, €)</label><input id="i-paid" type="text" inputmode="decimal" placeholder="Facoltativo" value="${it.paid != null ? esc(String(it.paid).replace('.', ',')) : ''}"></div>`}
       ${it.list ? '' : (() => { const sl = showcase(); return `<div class="field"><label>Vetrina</label><div class="chips vt-pick">${sl.map((o, i) => `<button class="chip${it.show === i + 1 && o === it ? ' on' : ''}" data-show="${i + 1}" aria-label="Posizione ${i + 1} della vetrina${o && o !== it ? ', ora c\'è ' + esc(o.name) : ''}">${o && o !== it && o.img ? imgTag(o.img, 'vt-mini', 'low', '') : ''}${i + 1}</button>`).join('')}</div></div>`; })()}
       ${it.list ? '' : `<div class="toggle-row"><span>Da scambiare</span><label class="switch"><input type="checkbox" id="i-trade"${it.trade ? ' checked' : ''}><i></i></label></div>`}
@@ -1102,9 +1111,9 @@ function openItem(id) {
   L.refresh = draw;
   draw();
   cardDetail(it.lang, it.card).then((d) => { if (d) { detail = d; draw(); } }).catch(() => {});
-  // I prezzi salvati prima della v43 non hanno il codice Cardmarket: si chiede subito, per il collegamento diretto.
+  // I prezzi salvati prima della v44 non hanno il codice Cardmarket né il «Da»: si chiedono subito.
   const pc = prices[it.card];
-  if (pc && pc.p === undefined && navigator.onLine) {
+  if (pc && pc.l === undefined && navigator.onLine) {
     api(`${it.lang === 'ja' ? 'ja' : 'en'}/cards/${encodeURIComponent(it.card)}`).then((d) => { storePrice(it.card, d && d.pricing); draw(); }).catch(() => {});
   }
   L.sheet.addEventListener('click', async (e) => {
@@ -1145,17 +1154,17 @@ function openItem(id) {
   });
   L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'i-notes') { it.notes = e.target.value; touch(); } }, 400));
 }
-/* Desideri: il prezzo massimo. Ogni notte DR HUB confronta il prezzo Cardmarket con questo numero
+/* Desideri: il prezzo massimo. Ogni notte DR HUB confronta il «Da» di Cardmarket (o la tendenza, se manca) con questo numero
    e, se è sotto, manda l'avviso su Telegram (al massimo uno a settimana per carta). */
 function wishMark(it) {
   if (ownedOf(it.card).length) return `<span style="color:var(--red-dark);font-weight:600">Già in collezione</span>`;
   if (!it.max) return '';
-  const u = unitValue(it);
-  return `<span>${u != null ? money(u) : '?'} <i class="maxmark${u != null && u <= it.max ? ' ok">sotto il max' : `">max ${money(it.max)}`}</i></span>`;
+  const u = wishUnit(it);
+  return `<span>${u != null ? 'da ' + money(u) : '?'} <i class="maxmark${u != null && u <= it.max ? ' ok">sotto il max' : `">max ${money(it.max)}`}</i></span>`;
 }
 function maxHint(it, unit) {
   if (!it.max || unit == null) return '';
-  return unit <= it.max ? `<b class="ok">Oggi costa ${money(unit)}: è già sotto il massimo.</b>` : `Oggi costa ${money(unit)}: mancano ${money(unit - it.max)} per arrivare al massimo.`;
+  return unit <= it.max ? `<b class="ok">Oggi si trova da ${money(unit)}: è già sotto il massimo.</b>` : `Oggi si trova da ${money(unit)}: mancano ${money(unit - it.max)} per arrivare al massimo.`;
 }
 async function removeItem(it, ask) {
   if (ask && !window.confirm(isSealed(it) ? `Eliminare ${it.name} dai sigillati?` : `Eliminare ${it.name} (${setNameOf(it)} ${it.n}) dalla collezione?`)) return;
