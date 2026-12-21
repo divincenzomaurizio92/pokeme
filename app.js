@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -260,12 +260,19 @@ function loadIndex(group) {
     }
     return sets.map((s, i) => ({ ...s, order: i }));
   }).then((sets) => {
+    if (group === 'ja' && typeof JA_SET_NAMES !== 'undefined') {
+      sets = sets.map((s) => ({ ...s, nameJa: s.name, name: JA_SET_NAMES[s.id] || s.name, serieName: JA_SERIES_NAMES[s.serie] || s.serieName }));
+    }
     idx[group] = { sets, byId: new Map(sets.map((s) => [s.id, s])) };
     delete idxLoading[group];
     return idx[group];
   }, (e) => { delete idxLoading[group]; throw e; });
   return idxLoading[group];
 }
+/* Espansioni giapponesi: il codice (stampato in basso a sinistra sulle carte) in evidenza prima del nome. */
+const setTitle = (s) => (s.nameJa ? `<span class="scode">${esc(s.id)}</span>` : '') + esc(s.name);
+const setJaLine = (s) => (s.nameJa && s.nameJa.toLowerCase() !== s.name.toLowerCase() ? esc(s.nameJa) + ' · ' : '');
+const setHay = (s) => `${s.name} ${s.nameEn || ''} ${s.nameJa || ''} ${s.id}`.toLowerCase();
 function setInfo(id) { return (idx.x && idx.x.byId.get(id)) || (idx.ja && idx.ja.byId.get(id)) || null; }
 function setNameOf(it) { const s = setInfo(it.setId); return (s && s.name) || it.setName || it.setId || ''; }
 function setIdOfCard(cardId, group) {
@@ -1066,7 +1073,7 @@ async function renderSets() {
       : s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : `<i class="ball-ph">${BALL_SVG}</i>`;
     return `<button class="lrow set-row${full ? ' full' : ''}" data-set="${esc(s.id)}">
       <span class="pic">${pic}</span>
-      <span class="t"><b>${esc(setsLang === 'en' ? s.nameEn || s.name : s.name)}</b><span>${p.base} su ${s.official || '?'}${full ? ' · completa' : ''}${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</span><div class="bar"><i style="width:${Math.max(pct, p.base ? 1 : 0)}%"></i></div></span>
+      <span class="t"><b>${setsLang === 'en' ? esc(s.nameEn || s.name) : setTitle(s)}</b><span>${p.base} su ${s.official || '?'}${full ? ' · completa' : ''}${p.extra ? ` · +${p.extra} segrete e speciali` : ''}</span><div class="bar"><i style="width:${Math.max(pct, p.base ? 1 : 0)}%"></i></div></span>
       <span class="r">${full ? 'Completa' : pct + '%'}</span></button>`;
   }).join('') : '<p class="empty"><b>Nessuna espansione, per ora</b></p>')
     + '<button class="btn ghost wide" id="sets-all">Sfoglia tutte le espansioni</button>';
@@ -1076,13 +1083,13 @@ function allSetsHtml(group, filter) {
   const ix = idx[group];
   if (!ix) return '';
   const f = (filter || '').trim().toLowerCase();
-  const list = [...ix.sets].reverse().filter((s) => !f || `${s.name} ${s.nameEn} ${s.id}`.toLowerCase().includes(f));
+  const list = [...ix.sets].reverse().filter((s) => !f || setHay(s).includes(f));
   let html = '', last = '';
   for (const s of list) {
     if (!f && s.serieName !== last) { html += `<div class="group-h">${esc(s.serieName)}</div>`; last = s.serieName; }
     html += `<button class="lrow" data-set="${esc(s.id)}">
       ${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : '<span class="sym-ph"></span>'}
-      <span class="t"><b>${esc(s.name)}</b><span>${s.nameEn && s.nameEn !== s.name ? esc(s.nameEn) + ' · ' : ''}${s.official} carte${s.total > s.official ? ` (+${s.total - s.official})` : ''}</span></span></button>`;
+      <span class="t"><b>${setTitle(s)}</b><span>${s.nameEn && s.nameEn !== s.name ? esc(s.nameEn) + ' · ' : ''}${setJaLine(s)}${s.official} carte${s.total > s.official ? ` (+${s.total - s.official})` : ''}</span></span></button>`;
   }
   return html;
 }
@@ -1398,7 +1405,7 @@ async function runAddSearch() {
     return;
   }
   const f = q.toLowerCase();
-  const sets = [...ix.sets].reverse().filter((s) => `${s.name} ${s.nameEn} ${s.id}`.toLowerCase().includes(f)).slice(0, 20);
+  const sets = [...ix.sets].reverse().filter((s) => setHay(s).includes(f)).slice(0, 20);
   box.innerHTML = `${sets.length ? `<div class="group-h">Espansioni</div><div class="list">${sets.map(setRowHtml).join('')}</div>` : ''}
     <div class="group-h">Carte con questo nome</div><div id="add-cards"><p class="loading">${q.length < 3 ? 'Scrivi almeno 3 lettere per cercare le carte.' : 'Cerco…'}</p></div>`;
   if (q.length < 3) return;
@@ -1418,10 +1425,10 @@ async function runAddSearch() {
 /* Carte trovate dal numero: immagine, nome, espansione e il suo simbolo, da confrontare con la carta in mano. */
 function pickTilesHtml(found) {
   return `<p class="hint">${found.length > 1 ? 'Lo stesso numero esiste in più espansioni: tocca quella con il simbolo uguale alla tua carta.' : 'Tocca la carta se è uguale alla tua:'}</p>
-    <div class="grid">${found.map(({ c, s }) => `<button class="tile" data-pick="${esc(s.id)}" data-num="${esc(c.n)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span class="setline">${s.symbol ? `<img class="sym-mini" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}${esc(s.name)}</span><span>${esc(c.n)}${s.official ? '/' + s.official : ''}</span></div></button>`).join('')}</div>`;
+    <div class="grid">${found.map(({ c, s }) => `<button class="tile" data-pick="${esc(s.id)}" data-num="${esc(c.n)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span class="setline">${s.symbol ? `<img class="sym-mini" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}${setTitle(s)}</span><span>${esc(c.n)}${s.official ? '/' + s.official : ''}</span></div></button>`).join('')}</div>`;
 }
 function setRowHtml(s) {
-  return `<button class="lrow" data-pick="${esc(s.id)}">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${esc(s.name)}</b><span>${esc(s.serieName)} · ${s.official} carte</span></span></button>`;
+  return `<button class="lrow" data-pick="${esc(s.id)}">${s.symbol ? `<img class="sym" src="${esc(asset(s.symbol))}" alt="" loading="lazy" data-fb="1">` : '<span class="sym-ph"></span>'}<span class="t"><b>${setTitle(s)}</b><span>${setJaLine(s)}${esc(s.serieName)} · ${s.official} carte</span></span></button>`;
 }
 
 /* ================= DESIDERI E DA SCAMBIARE ================= */
@@ -1538,7 +1545,7 @@ function renderBulk() {
 function bulkMsg(html) { $('bz-res').innerHTML = html; }
 function bulkCandidatesHtml(found) {
   return `<p class="hint">${found.length > 1 ? 'Più espansioni possibili: tocca quella con il simbolo uguale alla tua carta.' : 'Tocca la carta se è la tua:'}</p>
-    <div class="grid">${found.map(({ c, s }) => `<button class="tile" data-bpick="${esc(s.id)}" data-bnum="${esc(c.n)}" data-bid="${esc(c.id)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span class="setline">${s.symbol ? `<img class="sym-mini" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}${esc(s.name)}</span><span>${esc(c.n)}${s.official ? '/' + s.official : ''}</span></div></button>`).join('')}</div>`;
+    <div class="grid">${found.map(({ c, s }) => `<button class="tile" data-bpick="${esc(s.id)}" data-bnum="${esc(c.n)}" data-bid="${esc(c.id)}">${imgTag(c.img, 'img', 'low', c.name)}<div class="cap"><b>${esc(c.name)}</b><span class="setline">${s.symbol ? `<img class="sym-mini" src="${esc(asset(s.symbol))}" alt="" data-fb="1">` : ''}${setTitle(s)}</span><span>${esc(c.n)}${s.official ? '/' + s.official : ''}</span></div></button>`).join('')}</div>`;
 }
 /* Le Classiche che portano stampato questo numero originale (es. 4/102 → Charizard Classico). */
 async function classicByNumber(num, tot) {
@@ -2637,7 +2644,7 @@ function renderSealedForm() {
   $('add-sealed').innerHTML = `
     <div class="field"><label>Tipo</label><div class="chips">${SEALED_TYPES.map(([k, t]) => `<button class="chip${sd.type === k ? ' on' : ''}" data-stype="${k}">${t}</button>`).join('')}</div></div>
     <div class="field"><label>Lingua</label><div class="chips">${['it', 'en', 'ja'].map((l) => `<button class="chip${sd.lang === l ? ' on' : ''}" data-slang="${l}">${LANGS[l]}</button>`).join('')}</div></div>
-    <div class="field"><label>Espansione</label><button class="add-set pick" id="sd-set">${s && s.logo ? `<img src="${esc(asset(s.logo))}" alt="">` : ''}<span class="t"><b>${esc(s ? s.name : sd.setId === '' && sd.setChosen ? 'Nessuna / più espansioni' : 'Scegli l\'espansione')}</b>${s ? `<span>${esc(s.serieName || '')}</span>` : ''}</span><b class="chg">Cambia</b></button></div>
+    <div class="field"><label>Espansione</label><button class="add-set pick" id="sd-set">${s && s.logo ? `<img src="${esc(asset(s.logo))}" alt="">` : ''}<span class="t"><b>${s ? setTitle(s) : esc(sd.setId === '' && sd.setChosen ? 'Nessuna / più espansioni' : 'Scegli l\'espansione')}</b>${s ? `<span>${setJaLine(s)}${esc(s.serieName || '')}</span>` : ''}</span><b class="chg">Cambia</b></button></div>
     <div class="field"><label for="sd-name">Nome</label><input id="sd-name" type="text" value="${esc(sd.name)}" placeholder="Si compone da solo: tipo · espansione"></div>
     <div class="row2">
       <div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-sqty="-1" aria-label="Uno in meno">−</button><b>${sd.qty}</b><button class="mini-btn" data-sqty="1" aria-label="Uno in più">+</button></div></div>
@@ -2736,7 +2743,7 @@ function openSealed(it) {
       ${pvHtml}
       <div class="field"><label>Tipo</label><div class="chips">${SEALED_TYPES.map(([k, t]) => `<button class="chip${it.type === k ? ' on' : ''}" data-stype="${k}">${t}</button>`).join('')}</div></div>
       <div class="field"><label>Lingua</label><div class="chips">${['it', 'en', 'ja'].map((l) => `<button class="chip${it.lang === l ? ' on' : ''}" data-slang="${l}">${LANGS[l]}</button>`).join('')}</div></div>
-      <div class="field"><label>Espansione</label><button class="add-set pick" id="so-set">${s && s.logo ? `<img src="${esc(asset(s.logo))}" alt="">` : ''}<span class="t"><b>${esc(s ? s.name : 'Nessuna / più espansioni')}</b></span><b class="chg">Cambia</b></button></div>
+      <div class="field"><label>Espansione</label><button class="add-set pick" id="so-set">${s && s.logo ? `<img src="${esc(asset(s.logo))}" alt="">` : ''}<span class="t"><b>${s ? setTitle(s) : 'Nessuna / più espansioni'}</b>${s && s.nameJa ? `<span>${setJaLine(s)}${esc(s.serieName || '')}</span>` : ''}</span><b class="chg">Cambia</b></button></div>
       <div class="field"><label for="so-name">Nome</label><input id="so-name" type="text" value="${esc(it.name)}"></div>
       <div class="field"><label>Quantità</label><div class="stepper"><button class="mini-btn" data-sqty="-1" aria-label="Uno in meno">−</button><b>${it.qty || 1}</b><button class="mini-btn" data-sqty="1" aria-label="Uno in più">+</button></div></div>
       <div class="row2">

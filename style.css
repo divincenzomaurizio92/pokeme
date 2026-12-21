@@ -132,6 +132,9 @@ textarea { min-height: 70px; resize: vertical; }
 .lrow .sym-ph { width: 26px; height: 26px; flex: none; }
 .lrow .t { flex: 1; min-width: 0; }
 .lrow .t b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Codice delle espansioni giapponesi (MF, M6a, SV2a): come stampato sulle carte. */
+.lrow .t b:has(.scode) { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.scode { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 6px; background: var(--ink, #111); color: #fff; font-size: .82em; font-weight: 800; letter-spacing: .02em; line-height: 1.5; vertical-align: 1px; }
 .lrow .t span { font-size: 0.8rem; color: var(--muted); }
 .lrow .r { font-weight: 700; font-size: 0.9rem; }
 .bar { height: 6px; background: #ECEAE5; border-radius: 4px; overflow: hidden; margin-top: 5px; }
