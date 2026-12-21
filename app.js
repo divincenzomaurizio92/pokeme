@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 40;
+const APP_VERSION = 41;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -348,7 +348,38 @@ function withClassic(c) {
   return k ? { ...c, img: 'classic:' + k.img } : c;
 }
 const isClassicImg = (x) => String(x || '').startsWith('classic:');
-const isLtcImg = (x) => String(x || '').startsWith('ltc:');
+const isLtcImg = (x) => /^lt[cj]:/.test(String(x || ''));
+/* Carte giapponesi (ja-cards.js): immagine di Limitless «ltj:CODICE/CODICE_NUM_R» → …_JP_SM.png (griglia) o …_JP_LG.png (zoom).
+   Il numero è senza zeri davanti (CP6_11) e il codice Limitless è spesso diverso da quello del catalogo (JA_LTC). */
+function jaImg(setId, n) {
+  const code = typeof JA_LTC !== 'undefined' && JA_LTC[setId];
+  const k = parseInt(String(n || ''), 10);
+  return code && /^\d+$/.test(String(n || '').trim()) && k > 0 ? `ltj:${code}/${code}_${k}_R` : '';
+}
+const pad3 = (n) => (/^\d+$/.test(String(n)) ? String(n).padStart(3, '0') : String(n));
+const JA_CAT = { P: 'Pokemon', T: 'Trainer', E: 'Energy' };
+/* Una carta dell'elenco di ripiego (JA_EXTRA), nella forma dei dettagli del catalogo. */
+function jaExtraCard(setId, x) {
+  const [n, name, t, rarity, dex] = x;
+  return { id: `${setId}-${pad3(n)}`, n: pad3(n), name, img: jaImg(setId, n), rarity: rarity || '', category: JA_CAT[t] || '', setId, variants: { normal: true, holo: true, reverse: true }, dex: dex ? [dex] : [] };
+}
+function jaExtraDetail(id) {
+  const i = String(id).lastIndexOf('-');
+  const setId = id.slice(0, i), n = parseInt(id.slice(i + 1), 10);
+  const list = typeof JA_EXTRA !== 'undefined' && JA_EXTRA[setId];
+  const x = list && list.find((y) => y[0] === n);
+  return x ? jaExtraCard(setId, x) : null;
+}
+/* Espansione giapponese: se il catalogo non ha carte si usa l'elenco di ripiego; alle carte senza immagine si dà quella di Limitless. */
+function jaFill(d, id) {
+  const extra = typeof JA_EXTRA !== 'undefined' && JA_EXTRA[id];
+  if ((!d || !d.cards.length) && extra) {
+    const s = setInfo(id) || {};
+    const cards = extra.map((x) => { const c = jaExtraCard(id, x); return { id: c.id, n: c.n, name: c.name, img: c.img }; });
+    return { id, name: (d && d.name) || s.name || id, serie: (d && d.serie) || s.serie || '', official: (d && d.official) || s.official || cards.length, total: Math.max((d && d.total) || 0, cards.length), cards };
+  }
+  return d ? { ...d, cards: d.cards.map((c) => (c.img ? c : { ...c, img: jaImg(id, c.n) })) } : d;
+}
 const isStandIn = (x) => isClassicImg(x) || isLtcImg(x);
 function slimSet(d) {
   return {
@@ -377,6 +408,7 @@ function itName(name) {
 const itCard = (c) => (c && c.name && itName(c.name) !== c.name ? { ...c, name: itName(c.name) } : c);
 /* Carte di un'espansione. In italiano si completa con l'inglese: immagini mancanti e carte non ancora tradotte. */
 async function setCards(lang, id) {
+  if (lang === 'ja') return jaFill(await setDetail(lang, id).catch(() => null), id);
   if (lang !== 'it') { const d = await setDetail(lang, id); return d && id === CLASSIC_SET ? { ...d, cards: d.cards.map(withClassic) } : d; }
   const [it, en] = await Promise.all([setDetail('it', id).catch(() => null), setDetail('en', id).catch(() => null)]);
   if (!it) return en ? { ...en, cards: en.cards.map(itCard) } : en;
@@ -402,7 +434,11 @@ function cardDetail(lang, id) {
     if (!d && l === 'it') { d = await api(`en/cards/${encodeURIComponent(id)}`); if (d) d = { ...d, name: itName(d.name) }; }
     if (d && d.pricing) storePrice(id, d.pricing);
     return d ? slimCard(d) : null;
-  }).then(withClassic);
+  }).then((d) => {
+    if (l !== 'ja') return withClassic(d);
+    if (!d) return jaExtraDetail(id);
+    return d.img ? d : { ...d, img: jaImg(d.setId || id.slice(0, id.lastIndexOf('-')), d.n) };
+  });
 }
 async function searchCards(lang, q) {
   const group = groupOf(lang);
@@ -420,6 +456,7 @@ async function searchCards(lang, q) {
 function imgSrc(base, q) {
   if (!base) return '';
   const b = String(base);
+  if (b.startsWith('ltj:')) return `${LTC.replace('/tpci/', '/tpc/')}${b.slice(4)}_JP_${q === 'high' ? 'LG' : 'SM'}.png`;
   if (isLtcImg(b)) return `${LTC}${b.slice(4)}_IT_${q === 'high' ? 'LG' : 'SM'}.png`;
   return `${b.replace(/^classic:/, '')}/${q || 'low'}.webp`;
 }
@@ -642,7 +679,9 @@ const HELP = {
     <li>Scegliete l'espansione dal simbolo, poi scrivete il <b>numero</b> stampato in basso sulla carta (25 oppure 025/165) e Invio.</li>
     <li>Non sapete l'espansione? Scrivete il numero con il totale (025/165), il codice delle promo (SWSH151) o il nome del Pokémon.</li>
     <li>Se lo stesso numero esiste in più espansioni, toccate quella con il simbolo uguale alla vostra carta.</li>
-    <li>«Aggiungi» usa la lingua, la condizione e la posizione scelte in alto.</li></ul>`],
+    <li>«Aggiungi» usa la lingua, la condizione e la posizione scelte in alto.</li>
+    <li>Carte giapponesi: le espansioni che il catalogo non ha ancora si aprono con l'elenco di Limitless (Pokémon con il nome italiano). Se una carta manca anche lì, scrivete il numero e toccate <b>Aggiungi a mano</b>.</li></ul>`],
+  manual: ['Aggiungi a mano', '<p>Per le carte che il catalogo non ha. Scrivete il nome come volete trovarlo: se è un Pokémon (per esempio «Charizard» o «Charizard EX») conta anche nel Pokédex. Il valore resta vuoto, perché non c\'è un prezzo.</p>'],
   bulk: ['Rinfusa', `<ul>
     <li>Per carte mischiate di espansioni diverse. Scrivete quello che leggete in basso sulla carta e Invio:
       <b>MEW 25</b> (codice e numero, dal 2023), <b>25/165</b> (numero e totale), <b>SWSH151</b> (promo) o il nome.</li>
@@ -1351,12 +1390,17 @@ function updatePreview() {
   if (!add.cards) return;
   if (!raw) {
     add.cur = null;
-    box.innerHTML = '';
+    box.innerHTML = add.cards.length ? '' : '<p class="hint">Il catalogo non ha le carte di questa espansione: scrivete il numero e aggiungetela a mano.</p>';
     return;
   }
   const n = normNum(raw);
   const c = add.cards.find((x) => normNum(x.n) === n);
-  if (!c) { add.cur = null; box.innerHTML = `<p class="hint">Nessuna carta con il numero ${esc(raw)} in questa espansione.</p>`; return; }
+  if (!c) {
+    add.cur = null;
+    const manual = (groupOf(add.lang) === 'ja' || !add.cards.length) && /^\d{1,3}$/.test(raw);
+    box.innerHTML = `<p class="hint">Nessuna carta con il numero ${esc(raw)} in questa espansione.</p>${manual ? `<button class="btn ghost small" id="add-manual" data-num="${esc(raw)}">Aggiungi a mano</button>` : ''}`;
+    return;
+  }
   if (!add.cur || add.cur.id !== c.id) { add.cur = c; add.curDetail = null; add.curVariant = null; loadCurDetail(c); }
   drawPreview();
 }
@@ -1400,6 +1444,51 @@ function addCurrent() {
   renderSession();
   renderTotals();
   $('add-num').focus();
+}
+/* Carta che il catalogo non ha: nome e variante scritti a mano, immagine di Limitless se c'è (giapponesi).
+   Il codice è quello che userebbe il catalogo (CP6-011): quando il catalogo avrà la carta, la scheda si completa da sola. */
+function dexOfName(name) {
+  if (typeof DEX_NAMES === 'undefined') return 0;
+  const n = String(name || '').toLowerCase();
+  let best = 0, len = 0;
+  DEX_NAMES.forEach((d, i) => { const x = d.toLowerCase(); if (x.length > len && (n === x || n.startsWith(x + ' '))) { best = i + 1; len = x.length; } });
+  return best;
+}
+function openManual(num) {
+  const setId = add.set;
+  const ja = groupOf(add.lang) === 'ja';
+  const n = ja ? pad3(num) : String(num);
+  const img = ja ? jaImg(setId, num) : '';
+  const s = setInfo(setId) || {};
+  let variant = 'normal';
+  const L = openLayer(`${sheetHead('Aggiungi a mano', 'manual')}
+    <div class="big-card">${imgTag(img, 'cimg', 'high', 'Carta ' + n)}<div class="t"><b>${esc(s.name || setId)}</b><div class="m">Numero ${esc(n)}${s.official ? '/' + s.official : ''} · ${esc(LANGS[add.lang])}</div></div></div>
+    <div class="field"><label for="mn-name">Nome</label><input id="mn-name" type="text" autocomplete="off" placeholder="Per esempio Charizard"></div>
+    <div class="field"><label>Variante</label><div class="chips" id="mn-var">${['normal', 'holo', 'reverse'].map((k) => `<button class="chip${k === variant ? ' on' : ''}" data-mvar="${k}">${VARIANTS[k]}</button>`).join('')}</div></div>
+    <div class="sheet-actions"><button class="btn primary" id="mn-add">Aggiungi</button></div>`);
+  const inp = L.sheet.querySelector('#mn-name');
+  setTimeout(() => inp.focus(), 50);
+  const go = async () => {
+    const name = inp.value.trim().replace(/\s+/g, ' ');
+    if (!name) { toast('Scrivete il nome della carta.'); inp.focus(); return; }
+    const dex = dexOfName(name);
+    const card = { id: `${setId}-${n}`, n, name, img, setId, rarity: '', category: dex ? 'Pokemon' : '', dex: dex ? [dex] : [] };
+    const r = addCard(card, { lang: add.lang, variant, cond: add.cond, place: add.dest ? '' : add.place, list: add.dest });
+    const row = add.session.find((x) => x.id === r.item.id);
+    if (row) row.n++; else add.session.unshift({ id: r.item.id, n: 1 });
+    await closeLayer();
+    toast(`${name} aggiunta.`);
+    $('add-num').value = '';
+    updatePreview();
+    renderSession();
+    renderTotals();
+  };
+  L.sheet.addEventListener('click', (e) => {
+    const v = e.target.closest('[data-mvar]');
+    if (v) { variant = v.dataset.mvar; L.sheet.querySelectorAll('[data-mvar]').forEach((b) => b.classList.toggle('on', b === v)); return; }
+    if (e.target.id === 'mn-add') go();
+  });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
 }
 function renderSession() {
   const box = $('add-session');
@@ -4162,6 +4251,7 @@ function bind() {
   $('add-results').addEventListener('click', (e) => { const b = e.target.closest('[data-pick],[data-set]'); if (b) chooseSet(b.dataset.pick || b.dataset.set, b.dataset.num); });
   $('add-step-num').addEventListener('click', (e) => {
     if (e.target.id === 'add-change') return backToSets();
+    if (e.target.id === 'add-manual') return openManual(e.target.dataset.num);
     const v = e.target.closest('[data-pvar]');
     if (v) { add.curVariant = v.dataset.pvar; drawPreview(); $('add-num').focus(); }
   });
