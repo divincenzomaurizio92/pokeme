@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 32;
+const APP_VERSION = 33;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -3066,7 +3066,7 @@ function cmHtml(it) {
   let body;
   if (it.cm) {
     const p = cmById.get(Number(it.cm)), name = p ? p.name : it.cmName || 'Prodotto Cardmarket', v = cmPrice(p);
-    body = `<div class="list"><div class="lrow static"><span class="t"><b>${esc(name)}</b><span>${p ? esc(cmCat(p)) + ' · ' : ''}<a href="${esc(cmUrl(name))}" target="_blank" rel="noopener">apri su Cardmarket</a></span></span><span class="r">${v ? money(v) : '—'}</span><button class="mini-btn" data-cmoff aria-label="Scollega">×</button></div></div>
+    body = `<div class="list"><div class="lrow static"><a class="lgo" href="${esc(cmUrl(name))}" target="_blank" rel="noopener" aria-label="Apri su Cardmarket"><span class="t"><b>${esc(name)}</b><span>${p ? esc(cmCat(p)) : 'Cardmarket'}</span></span><span class="r">${v ? money(v) : '—'}<i class="go" aria-hidden="true">↗</i></span></a><button class="mini-btn" data-cmoff aria-label="Scollega">×</button></div></div>
       <button class="btn ghost small" id="so-cm" style="margin-top:6px">Cambia</button>`;
   } else if (!cmProds) {
     body = `<p class="hint">Il listino di Cardmarket arriva dopo l'accesso in Altro.</p><button class="btn ghost small" id="so-cm">Scegli su Cardmarket</button>`;
@@ -3338,7 +3338,9 @@ function openLinkPicker(it, done) {
 function linksHtml(it) {
   const rows = (it.links || []).map((l) => {
     const p = shopByKey.get(l.shop + ':' + l.pid);
-    return `<div class="lrow static"><span class="t"><b>${esc(p ? p.title : 'Prodotto non più in elenco')}</b><span>${esc(SHOP_NAMES[l.shop] || l.shop)}${p ? ' · ' + (p.available ? 'disponibile' : 'esaurito') : ''}</span></span><span class="r">${p && p.price != null ? money(Number(p.price)) : '—'}</span><button class="mini-btn" data-unlink="${esc(l.shop + ':' + l.pid)}" aria-label="Scollega">×</button></div>`;
+    const inner = `<span class="t"><b>${esc(p ? p.title : 'Prodotto non più in elenco')}</b><span>${esc(SHOP_NAMES[l.shop] || l.shop)}${p ? ' · ' + (p.available ? 'disponibile' : 'esaurito') : ''}</span></span><span class="r">${p && p.price != null ? money(Number(p.price)) : '—'}${p && p.url ? '<i class="go" aria-hidden="true">↗</i>' : ''}</span>`;
+    // Toccando la riga si apre la pagina del prodotto sul sito del negozio; la × scollega soltanto.
+    return `<div class="lrow static">${p && p.url ? `<a class="lgo" href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Apri sul sito di ${esc(SHOP_NAMES[l.shop] || l.shop)}">${inner}</a>` : inner}<button class="mini-btn" data-unlink="${esc(l.shop + ':' + l.pid)}" aria-label="Scollega">×</button></div>`;
   }).join('');
   return `<div class="field"><label>Prezzo nei negozi${it.autoLinked ? ' <small class="muted">· collegati da soli: controlla che siano giusti</small>' : ''}</label>${rows ? `<div class="list">${rows}</div>` : ''}<button class="btn ghost small" id="so-link" style="margin-top:6px">${rows ? 'Collega altri' : 'Collega ai negozi'}</button></div>`;
 }
