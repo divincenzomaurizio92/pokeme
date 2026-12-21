@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 35;
+const APP_VERSION = 36;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -643,7 +643,7 @@ const HELP = {
   bulk: ['Rinfusa', `<ul>
     <li>Per carte mischiate di espansioni diverse. Scrivete quello che leggete in basso sulla carta e Invio:
       <b>MEW 25</b> (codice e numero, dal 2023), <b>25/165</b> (numero e totale), <b>SWSH151</b> (promo) o il nome.</li>
-    <li>Per <b>fissare l'espansione</b> scrivete solo il codice (per esempio <b>CRI</b>) e Invio, oppure toccate un simbolo in alto: poi basta il numero.</li>
+    <li>Per <b>fissare l'espansione</b> scrivete solo il codice (per esempio <b>CRI</b>) e Invio, oppure toccate un simbolo in alto: poi basta il numero, e si apre la tastiera dei numeri. Con <b>ABC</b> tornate alle lettere per scrivere un altro codice.</li>
     <li><b>R</b>: la prossima carta è Reverse.</li>
     <li>Le carte entrano in un <b>lotto</b>: con «Fine lotto» le rivedete per espansione e togliete quelle sbagliate.</li>
     <li><b>Sbusto</b>: prima di inserire le carte uscite da buste, ETB o box. Si sceglie l'espansione (poi basta il numero) e il prezzo, e alla fine vedete se ci avete guadagnato.</li></ul>`],
@@ -1552,6 +1552,7 @@ function renderBulk() {
     box.innerHTML = `<div class="sym-strip" id="bz-strip"></div>
       <div class="num-row bulk-row">
         <input id="bz-in" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" placeholder="CRI 71 · CRI · 25/165 · nome" aria-label="Carta da aggiungere">
+        <button class="btn ghost rev-btn" id="bz-abc" hidden>ABC</button>
         <button class="btn ghost rev-btn" id="bz-rev" aria-label="La prossima carta è Reverse">R</button>
         <button class="btn primary" id="bz-go">Invio</button>
       </div>
@@ -1566,8 +1567,27 @@ function renderBulk() {
   const fs = rz.fixSet && setInfo(rz.fixSet);
   $('bz-fix').innerHTML = fs ? `<div class="fixline">Fissata: <b>${esc(fs.name)}</b>${setAbbr.get(fs.id) ? ` · ${esc(setAbbr.get(fs.id))}` : ''} <button class="btn ghost small" id="bz-unfix">Togli</button></div>` : '';
   $('bz-rev').classList.toggle('on', rz.rev);
+  bulkKeys();
   const tot = rz.session.reduce((s, e) => s + 1, 0);
   $('bz-sess').innerHTML = openBarHtml() + (tot ? `<div class="session"><div class="row" style="justify-content:space-between"><h2>In questo lotto: ${tot}</h2><button class="btn primary small" id="bz-end">Fine lotto</button></div></div>` : '');
+}
+/* Tastiera: con un'espansione fissata si scrivono solo numeri, quindi si apre quella dei numeri.
+   «ABC» passa alle lettere (per scrivere un altro codice o un nome), «123» torna ai numeri;
+   a ogni nuova espansione fissata si torna da soli ai numeri. */
+function bulkKeys() {
+  const i = $('bz-in'), b = $('bz-abc');
+  if (!i || !b) return;
+  if (rz.fixSet !== rz.keysFor) { rz.abc = false; rz.keysFor = rz.fixSet; }
+  const num = !!rz.fixSet && !rz.abc, want = num ? 'numeric' : 'text';
+  if ((i.getAttribute('inputmode') || 'text') !== want) {
+    i.setAttribute('inputmode', want);
+    // Il telefono cambia tastiera solo quando la casella riprende il fuoco.
+    if (document.activeElement === i) { i.blur(); setTimeout(() => i.focus(), 40); }
+  }
+  i.placeholder = num ? 'Numero, per esempio 71' : 'CRI 71 · CRI · 25/165 · nome';
+  b.hidden = !rz.fixSet;
+  b.textContent = num ? 'ABC' : '123';
+  b.setAttribute('aria-label', num ? 'Tastiera con le lettere' : 'Tastiera dei numeri');
 }
 function bulkMsg(html) { $('bz-res').innerHTML = html; }
 function bulkCandidatesHtml(found) {
@@ -1958,7 +1978,7 @@ function bindBulk() {
   box.addEventListener('input', (e) => { if (e.target.id === 'bz-in' && !e.target.value.trim()) bulkMsg(''); });
   box.addEventListener('click', (e) => {
     const f = e.target.closest('[data-fix]'), p = e.target.closest('[data-bpick]');
-    if (f) { rz.fixSet = rz.fixSet === f.dataset.fix ? null : f.dataset.fix; renderBulk(); $('bz-in').focus(); return; }
+    if (f) { rz.fixSet = rz.fixSet === f.dataset.fix ? null : f.dataset.fix; bulkMsg(''); renderBulk(); $('bz-in').focus(); return; }
     if (p) {
       const s = p.dataset.bpick;
       findInSet(s, p.dataset.bnum).then((c) => bulkAdd(c || { id: p.dataset.bid, n: p.dataset.bnum, name: p.querySelector('b').textContent, img: '' }, s)).catch(() => toast('Serve la connessione.'));
@@ -1967,7 +1987,8 @@ function bindBulk() {
     const id = e.target.closest('button') && e.target.closest('button').id;
     if (id === 'bz-go') bulkGo();
     else if (id === 'bz-rev') { rz.rev = !rz.rev; renderBulk(); $('bz-in').focus(); }
-    else if (id === 'bz-unfix') { rz.fixSet = null; renderBulk(); $('bz-in').focus(); }
+    else if (id === 'bz-abc') { rz.abc = !rz.abc; $('bz-in').focus(); bulkKeys(); }
+    else if (id === 'bz-unfix') { rz.fixSet = null; bulkMsg(''); renderBulk(); $('bz-in').focus(); }
     else if (id === 'bz-asname') {
       const b = e.target.closest('button');
       rz.fixSet = b.dataset.prev || null; renderBulk();
