@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 39;
+const APP_VERSION = 40;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1487,10 +1487,15 @@ async function runAddSearch() {
     return;
   }
   const f = q.toLowerCase();
-  const sets = [...ix.sets].reverse().filter((s) => setHay(s).includes(f)).slice(0, 20);
+  // Prima l'espansione con il nome uguale a quello scritto («XY» prima di Evoluzioni, Vapori Accesi…)
+  const same = (s) => [s.name, s.nameEn].some((n) => n && n.toLowerCase() === f);
+  const sets = [...ix.sets].reverse().filter((s) => setHay(s).includes(f)).sort((a, b) => same(b) - same(a)).slice(0, 20);
+  const short = q.length < 3;
   box.innerHTML = `${sets.length ? `<div class="group-h">Espansioni</div><div class="list">${sets.map(setRowHtml).join('')}</div>` : ''}
-    <div class="group-h">Carte con questo nome</div><div id="add-cards"><p class="loading">${q.length < 3 ? 'Scrivi almeno 3 lettere per cercare le carte.' : 'Cerco…'}</p></div>`;
-  if (q.length < 3) return;
+    ${short
+      ? (sets.length ? '' : '<p class="empty">Nessuna espansione con questo nome. Per cercare una carta per nome servono almeno 3 lettere; oppure scrivete numero e totale, per esempio 3/146.</p>')
+      : '<div class="group-h">Carte con questo nome</div><div id="add-cards"><p class="loading">Cerco…</p></div>'}`;
+  if (short) return;
   try {
     const cards = await searchCards(add.lang, q);
     if (seq !== add.searchSeq) return;
