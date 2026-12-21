@@ -20,7 +20,16 @@ function loadSyncState() {
   return freshSync();
 }
 function saveSyncState() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(cloud)); } catch (e) { /* si riprova al prossimo giro */ } }
-const itemSig = (i) => JSON.stringify(i);
+/* Firma di un elemento, per sapere se è cambiato dall'ultimo invio. Con la foto (qualche decina di KB) si salva
+   un'impronta corta invece di tutto il testo, per non riempire la memoria del telefono. */
+function hashStr(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36);
+}
+const itemSig = (i) => { const j = JSON.stringify(i); return i && i.photo ? 'h:' + j.length + ':' + hashStr(j) : j; };
 
 function setCloudStatus(kind, text) {
   cloudStatus = { kind, text };

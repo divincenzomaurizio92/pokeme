@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 30;
+const APP_VERSION = 31;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -2522,9 +2522,57 @@ function parseMoney(raw) {
   return isNaN(v) || v < 0 ? NaN : Math.round(v * 100) / 100;
 }
 const moneyInput = (v) => (v != null ? String(v).replace('.', ',') : '');
-function sealedLogo(it, cls) {
+/* Immagine di un sigillato, in quest'ordine: la vostra foto, la foto del negozio collegato,
+   il logo dell'espansione (italiano, se no inglese), il suo simbolo. Se manca tutto, solo il tipo. */
+function sealedPic(it) {
+  if (it.photo) return { src: it.photo, kind: 'photo' };
+  for (const l of it.links || []) { const p = shopByKey.get(l.shop + ':' + l.pid); if (p && p.image) return { src: thumb(p.image), kind: 'shop' }; }
   const s = it.setId ? setInfo(it.setId) : null;
-  return `<div class="${cls} sealed-box">${s && s.logo ? `<img src="${esc(asset(s.logo))}" alt="" loading="lazy" data-fb="1">` : ''}<span class="sealed-type">${esc(SEALED_LABEL[it.type] || 'Sigillato')}</span></div>`;
+  if (s && s.logo) return { src: asset(s.logo), kind: 'logo' };
+  if (s && s.symbol) return { src: asset(s.symbol), kind: 'symbol' };
+  return null;
+}
+function sealedLogo(it, cls) {
+  const p = sealedPic(it);
+  if (p && (p.kind === 'photo' || p.kind === 'shop')) return `<div class="${cls} sealed-box sealed-photo"><img src="${esc(p.src)}" alt="" loading="lazy"></div>`;
+  return `<div class="${cls} sealed-box">${p ? `<img class="${p.kind}" src="${esc(p.src)}" alt="" loading="lazy" data-fb="1">` : ''}<span class="sealed-type">${esc(SEALED_LABEL[it.type] || 'Sigillato')}</span></div>`;
+}
+/* Foto del prodotto: rimpicciolita (lato lungo 480 px, JPEG) perché pesi poco e si sincronizzi. */
+function photoFromFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 480 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('foto non leggibile')); };
+    img.src = url;
+  });
+}
+/* Nome di un sigillato quando cambiano tipo o espansione: si sostituisce la parte vecchia con la nuova
+   e si lascia il resto («Mewtwo statuina · 30° Anniversario» → «Mewtwo statuina · Fuoco Bianco»). */
+function typeWords(type) {
+  const l = SEALED_LABEL[type] || '';
+  return [...new Set([l, l.split(/ \/ | o /)[0]].filter(Boolean))];
+}
+function swapSealedName(name, oldType, oldSet, newType, newSet) {
+  const n = String(name || '').trim();
+  if (!n || n === sealedName(oldType, oldSet)) return sealedName(newType, newSet);
+  let out = n;
+  if (oldType !== newType && newType) {
+    const w = typeWords(oldType).find((x) => out.includes(x));
+    if (w) out = out.replace(w, SEALED_LABEL[newType]);
+  }
+  if (oldSet !== newSet) {
+    const a = oldSet ? (setInfo(oldSet) || {}).name : '', b = newSet ? (setInfo(newSet) || {}).name : '';
+    if (a && out.includes(a)) out = b ? out.replace(a, b) : out.replace(' · ' + a, '').replace(a, '').trim();
+    else if (b && !out.includes(b)) out = `${out} · ${b}`;
+  }
+  return out.trim() || sealedName(newType, newSet);
 }
 function sealedTileHtml(it) {
   const v = sealedValue(it);
@@ -2694,10 +2742,10 @@ function bindSealedAdd() {
   const box = $('add-sealed');
   box.addEventListener('click', (e) => {
     const t = e.target.closest('[data-stype]'), l = e.target.closest('[data-slang]'), q = e.target.closest('[data-sqty]');
-    if (t) { sd.type = t.dataset.stype; renderSealedForm(); }
+    if (t) { if (sd.nameTouched) sd.name = swapSealedName(sd.name, sd.type, sd.setId, t.dataset.stype, sd.setId); sd.type = t.dataset.stype; renderSealedForm(); }
     else if (l) { if (groupOf(l.dataset.slang) !== groupOf(sd.lang)) { sd.setId = ''; sd.setChosen = false; } sd.lang = l.dataset.slang; setPref('sealedLang', sd.lang); renderSealedForm(); }
     else if (q) { sd.qty = Math.max(1, sd.qty + Number(q.dataset.sqty)); renderSealedForm(); }
-    else if (e.target.closest('#sd-set')) pickSealedSet(sd.lang, (id) => { sd.setId = id; sd.setChosen = true; renderSealedForm(); });
+    else if (e.target.closest('#sd-set')) pickSealedSet(sd.lang, (id) => { if (sd.nameTouched) sd.name = swapSealedName(sd.name, sd.type, sd.setId, sd.type, id); sd.setId = id; sd.setChosen = true; renderSealedForm(); });
     else if (e.target.closest('#sd-more')) { sd.more = !sd.more; renderSealedForm(); if (sd.more) $('sd-shop').focus(); }
     else if (e.target.id === 'sd-save') saveSealed();
   });
@@ -2740,6 +2788,7 @@ function openSealed(it) {
           ${gain != null ? `<div class="m gain ${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}${pct != null ? ` (${pct >= 0 ? '+' : ''}${pct}%)` : ''}</div>` : ''}
         </div>
       </div>
+      <div class="photo-btns"><button class="btn ghost small" id="so-photo">${it.photo ? 'Cambia foto' : 'Foto del prodotto'}</button>${it.photo ? '<button class="btn ghost small" id="so-nophoto">Togli foto</button>' : ''}<input type="file" id="so-file" accept="image/*" hidden></div>
       ${pvHtml}
       <div class="field"><label>Tipo</label><div class="chips">${SEALED_TYPES.map(([k, t]) => `<button class="chip${it.type === k ? ' on' : ''}" data-stype="${k}">${t}</button>`).join('')}</div></div>
       <div class="field"><label>Lingua</label><div class="chips">${['it', 'en', 'ja'].map((l) => `<button class="chip${it.lang === l ? ' on' : ''}" data-slang="${l}">${LANGS[l]}</button>`).join('')}</div></div>
@@ -2764,14 +2813,15 @@ function openSealed(it) {
   draw();
   L.sheet.addEventListener('click', (e) => {
     const t = e.target.closest('[data-stype]'), l = e.target.closest('[data-slang]'), q = e.target.closest('[data-sqty]');
-    const autoName = it.name === sealedName(it.type, it.setId);
-    if (t) { it.type = t.dataset.stype; if (autoName) it.name = sealedName(it.type, it.setId); touch(); draw(); }
+    if (t) { it.name = swapSealedName(it.name, it.type, it.setId, t.dataset.stype, it.setId); it.type = t.dataset.stype; touch(); draw(); }
     else if (l) { it.lang = l.dataset.slang; touch(); draw(); }
     else if (q) {
       const n = (it.qty || 1) + Number(q.dataset.sqty);
       if (n < 1) return removeItem(it, true);
       it.qty = n; touch(); draw();
-    } else if (e.target.closest('#so-set')) pickSealedSet(it.lang, (id) => { it.setId = id; if (autoName) it.name = sealedName(it.type, id); touch(); draw(); });
+    } else if (e.target.closest('#so-set')) pickSealedSet(it.lang, (id) => { it.name = swapSealedName(it.name, it.type, it.setId, it.type, id); it.setId = id; touch(); draw(); });
+    else if (e.target.closest('#so-photo')) L.sheet.querySelector('#so-file').click();
+    else if (e.target.closest('#so-nophoto')) { delete it.photo; touch(); draw(); }
     else if (e.target.closest('[data-sdel]')) removeItem(it, true);
     else if (e.target.closest('#so-link')) {
       if (!shopProds) { toast('I negozi non sono ancora caricati: accedi in Altro e riprova.'); loadShops(); return; }
@@ -2792,6 +2842,9 @@ function openSealed(it) {
     if (id === 'so-name') { it.name = v.trim() || sealedName(it.type, it.setId); touch(); draw(); }
     if (id === 'so-shop') { it.shop = v.trim().replace(/\s+/g, ' '); touch(); }
     if (id === 'so-date') { it.date = v; touch(); }
+    if (id === 'so-file' && e.target.files && e.target.files[0]) {
+      photoFromFile(e.target.files[0]).then((d) => { it.photo = d; touch(); draw(); }, () => toast('Non riesco a leggere questa foto.'));
+    }
   });
   L.sheet.addEventListener('input', debounce((e) => { if (e.target.id === 'so-notes') { it.notes = e.target.value; touch(); } }, 400));
 }

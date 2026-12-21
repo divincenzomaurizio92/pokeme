@@ -260,6 +260,10 @@ textarea { min-height: 70px; resize: vertical; }
 .sealed-box, .tile .img.sealed-box, .big-card .cimg.sealed-box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px 8px; background: #fff; border: 1.5px solid var(--line); text-align: center; }
 .sealed-box img { width: 90%; max-height: 45%; object-fit: contain; }
 .sealed-box img.noimg { display: none; }
+.sealed-box img.symbol { width: 46%; max-height: 38%; }
+.sealed-box.sealed-photo { padding: 0; overflow: hidden; }
+.sealed-box.sealed-photo img { width: 100%; height: 100%; max-height: none; object-fit: contain; background: #fff; }
+.photo-btns { display: flex; gap: 8px; margin: 10px 0 4px; }
 .sealed-type { font-size: 0.72rem; font-weight: 700; color: var(--ink); line-height: 1.2; }
 .tile .sealed-box { aspect-ratio: 245 / 342; border-radius: 7px; }
 .big-card .sealed-box { aspect-ratio: 245 / 342; border-radius: 9px; }
