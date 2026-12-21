@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 38;
+const APP_VERSION = 39;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -567,6 +567,7 @@ function mergeDupes() {
     if (first.paid == null && it.paid != null) first.paid = it.paid;
     if (it.notes && !first.notes.includes(it.notes)) first.notes = (first.notes ? first.notes + '\n' : '') + it.notes;
     first.trade = first.trade || it.trade;
+    if (it.show && !first.show) first.show = it.show;
     if (it.rep && (!first.rep || (it.repAt || 0) > (first.repAt || 0))) { first.rep = true; first.repAt = it.repAt; }
     if (first.dex === undefined && it.dex !== undefined) first.dex = it.dex;
     first.updatedAt = Date.now();
@@ -615,7 +616,8 @@ const sheetHead = (title, help) => `<div class="sheet-head"><h2>${esc(title)}</h
 const HELP = {
   collection: ['Collezione', `<ul>
     <li><b>Carte e Sigillati</b>: le due parti della collezione. <b>Desideri</b> e <b>Scambi</b> sono le liste accanto.</li>
-    <li>Tocca il <b>valore</b> in alto per l'andamento nel tempo, la riga del <b>Pokédex</b> per aprirlo.</li>
+    <li>Tocca il <b>valore</b> in alto per l'andamento nel tempo, carte ed espansioni per aprire le <b>Espansioni</b>.</li>
+    <li><b>Vetrina</b>: le 6 carte che volete vedere qui. Nella scheda di una carta scegliete la posizione (1–6), oppure toccate una posizione libera. Con Filtri → «Tutte le carte», o scrivendo nella ricerca, si vede tutta la collezione.</li>
     <li>La lente cerca per nome, numero o espansione. <b>Filtri</b> per lingua, rarità, posizione, doppioni e ordine.</li>
     <li>Il pulsante accanto alla ricerca passa dalla griglia all'elenco.</li>
     <li>Tocca una carta per la sua scheda: condizione, variante, posizione, prezzo pagato, note.</li></ul>`],
@@ -863,26 +865,78 @@ function rowHtml(it) {
     <span class="t"><b>${esc(it.name)}</b><span>${esc(setNameOf(it))} · ${esc(it.n)}${flags ? ' · ' + esc(flags) : ''}</span></span>
     <span class="r">${(it.qty || 1) > 1 && !it.list ? `<b>×${it.qty}</b>` : ''}<span>${v != null ? money(v) : ''}</span></span></button>`;
 }
+/* ================= VETRINA =================
+   6 carte scelte da voi, fisse in cima alla Collezione (campo «show» della carta: 1–6, viaggia con la carta
+   e si sincronizza). Si vede quando non si cerca e non ci sono filtri; Filtri → «Tutte le carte» la spegne. */
+const SHOW_N = 6;
+let colMode = pref('colMode', 'show');
+function showcase() {
+  const slots = Array(SHOW_N).fill(null);
+  for (const it of owned()) {
+    const k = it.show;
+    if (!(k >= 1 && k <= SHOW_N)) continue;
+    if (!slots[k - 1] || (it.updatedAt || 0) > (slots[k - 1].updatedAt || 0)) slots[k - 1] = it;
+  }
+  return slots;
+}
+/* Mette una carta nella posizione k (chi c'era esce dalla vetrina); k = 0 la toglie. */
+function setShow(it, k) {
+  for (const o of owned()) if (o !== it && k && o.show === k) { delete o.show; o.updatedAt = Date.now(); }
+  if (k) it.show = k; else delete it.show;
+  it.updatedAt = Date.now();
+  saveState();
+}
+function showcaseHtml(slots) {
+  return slots.map((it, i) => it
+    ? `<button class="tile vt" data-item="${esc(it.id)}">${imgTag(it.img, 'img', 'low', it.name)}${it.img && isRare(it) ? '<i class="holo" aria-hidden="true"></i>' : ''}<div class="cap"><span>${itemValue(it) != null ? money(itemValue(it)) : '&nbsp;'}</span></div></button>`
+    : `<button class="tile vt free" data-vfree="${i + 1}"><div class="vt-empty"><b>${i + 1}</b><span>Libera</span></div><div class="cap"><span>&nbsp;</span></div></button>`).join('');
+}
+/* Posizione libera: si sceglie la carta dall'elenco della collezione. */
+function openShowPicker(k) {
+  const L = openLayer(`${sheetHead(`Vetrina · posizione ${k}`)}
+    <input id="vp-q" type="search" placeholder="Cerca nella collezione" autocomplete="off" aria-label="Cerca nella collezione">
+    <div class="list" id="vp-list"></div>`, { onClose: () => renderCurrent() });
+  const draw = () => {
+    const q = L.sheet.querySelector('#vp-q').value.trim().toLowerCase();
+    const words = q.split(/\s+/).filter(Boolean);
+    const num = /^[a-z]*\d+[a-z]?(\/\d+)?$/i.test(q) ? normNum(q) : '';
+    const list = owned().filter((it) => !words.length || colMatches(it, words, num))
+      .sort((a, b) => (itemValue(b) || 0) - (itemValue(a) || 0)).slice(0, 80);
+    L.sheet.querySelector('#vp-list').innerHTML = list.length ? list.map(rowHtml).join('') : '<p class="hint">Nessuna carta trovata.</p>';
+  };
+  draw();
+  L.sheet.querySelector('#vp-q').addEventListener('input', debounce(draw, 150));
+  L.sheet.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-item]');
+    if (!t) return;
+    const it = state.items.find((x) => x.id === t.dataset.item);
+    if (it) { setShow(it, k); closeLayer(); toast(`${it.name} è in vetrina, posizione ${k}.`); }
+  });
+}
 let colObserver = null;
 function renderCollection() {
   document.querySelectorAll('#col-kind button').forEach((b) => b.classList.toggle('on', b.dataset.k === colKind));
   $('col-q').placeholder = colKind === 'sealed' ? 'Cerca tra i sigillati' : 'Cerca nella collezione';
   if (colKind === 'sealed') return renderSealedList();
-  const list = colList();
+  const filtered = !!$('col-q').value.trim() || ['lang', 'set', 'category', 'rarity', 'place', 'dupes', 'trade'].some((k) => colF[k]);
+  // Vetrina: senza ricerca né filtri, se c'è almeno una carta in vetrina
+  const slots = colMode === 'show' && !filtered ? showcase() : null;
+  const vetrina = !!slots && slots.some(Boolean);
+  $('screen-collection').classList.toggle('vetrina', vetrina);
+  const list = vetrina ? [] : colList();
   const total = owned().length;
   const shown = list.slice(0, colLimit);
-  const asList = colView === 'list';
+  const asList = !vetrina && colView === 'list';
   $('col-grid').classList.toggle('list', asList);
-  $('col-view').hidden = false;
+  $('col-view').hidden = vetrina;
   $('col-view').textContent = asList ? 'Griglia' : 'Elenco';
-  $('col-grid').innerHTML = shown.map((it) => (asList ? rowHtml(it) : tileHtml(it))).join('');
-  const filtered = !!$('col-q').value.trim() || ['lang', 'set', 'category', 'rarity', 'place', 'dupes', 'trade'].some((k) => colF[k]);
+  $('col-grid').innerHTML = vetrina ? showcaseHtml(slots) : shown.map((it) => (asList ? rowHtml(it) : tileHtml(it))).join('');
   const empty = $('col-empty');
   const q = $('col-q').value.trim();
   if (!total) {
     empty.hidden = false;
     empty.innerHTML = '<b>Nessuna carta, per ora</b>';
-  } else if (!list.length) {
+  } else if (!list.length && !vetrina) {
     empty.hidden = false;
     empty.innerHTML = q
       ? `<b>Non ce l'avete</b>Nessuna carta della collezione corrisponde a «${esc(q)}».<br><br><button class="btn primary" id="col-to-add">Cercala nel catalogo</button>`
@@ -921,6 +975,7 @@ function openFilters() {
   const L = openLayer('', { onClose: () => { colLimit = 120; renderCollection(); } });
   const draw = () => {
     L.sheet.innerHTML = `${sheetHead('Filtri e ordine')}
+      <div class="field"><label>Mostra</label><div class="chips">${[['show', 'Vetrina'], ['all', 'Tutte le carte']].map(([k, t]) => `<button class="chip${colMode === k ? ' on' : ''}" data-cmode="${k}">${t}</button>`).join('')}</div></div>
       <div class="field"><label>Ordina per</label>${chipRow('sort', ['recent', 'value', 'set', 'name'], ['Ultime aggiunte', 'Valore', 'Espansione', 'Nome'])}</div>
       <div class="field"><label>Lingua</label>${chipRow('lang', ['it', 'en', 'ja'], ['Italiano', 'Inglese', 'Giapponese'])}</div>
       <div class="field"><label for="f-set">Espansione</label><select id="f-set"><option value="">Tutte</option>${sets.map((s) => `<option value="${esc(s.id)}"${colF.set === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
@@ -933,6 +988,8 @@ function openFilters() {
   };
   draw();
   L.sheet.addEventListener('click', (e) => {
+    const m = e.target.closest('[data-cmode]');
+    if (m) { colMode = m.dataset.cmode; setPref('colMode', colMode); draw(); return; }
     const b = e.target.closest('[data-f]');
     if (b) {
       const k = b.dataset.f, v = b.dataset.v;
@@ -988,6 +1045,7 @@ function openItem(id) {
       ${it.list === 'wish'
         ? `<div class="field"><label for="i-max">Prezzo massimo (€)</label><input id="i-max" type="text" inputmode="decimal" placeholder="Per esempio 15" value="${it.max != null ? esc(String(it.max).replace('.', ',')) : ''}"><p class="hint">${maxHint(it, unit)}</p></div>`
         : `<div class="field"><label for="i-paid">Prezzo (a copia, €)</label><input id="i-paid" type="text" inputmode="decimal" placeholder="Facoltativo" value="${it.paid != null ? esc(String(it.paid).replace('.', ',')) : ''}"></div>`}
+      ${it.list ? '' : (() => { const sl = showcase(); return `<div class="field"><label>Vetrina</label><div class="chips vt-pick">${sl.map((o, i) => `<button class="chip${it.show === i + 1 && o === it ? ' on' : ''}" data-show="${i + 1}" aria-label="Posizione ${i + 1} della vetrina${o && o !== it ? ', ora c\'è ' + esc(o.name) : ''}">${o && o !== it && o.img ? imgTag(o.img, 'vt-mini', 'low', '') : ''}${i + 1}</button>`).join('')}</div></div>`; })()}
       ${it.list ? '' : `<div class="toggle-row"><span>Da scambiare</span><label class="switch"><input type="checkbox" id="i-trade"${it.trade ? ' checked' : ''}><i></i></label></div>`}
       ${it.notes || notesOpen ? `<div class="field"><label for="i-notes">Note</label><textarea id="i-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>` : '<button class="btn ghost small more-btn" data-act="notes">+ Note</button>'}
       <div class="sheet-actions">${it.list
@@ -999,9 +1057,14 @@ function openItem(id) {
   draw();
   cardDetail(it.lang, it.card).then((d) => { if (d) { detail = d; draw(); } }).catch(() => {});
   L.sheet.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-lang],[data-var],[data-cond],[data-qty],[data-act]');
+    const b = e.target.closest('[data-lang],[data-var],[data-cond],[data-qty],[data-act],[data-show]');
     if (!b) return;
-    if (b.dataset.lang) { it.lang = b.dataset.lang; touch(); draw(); }
+    if (b.dataset.show) {
+      const k = Number(b.dataset.show);
+      const out = it.show === k && showcase()[k - 1] === it;
+      setShow(it, out ? 0 : k); draw();
+      toast(out ? 'Tolta dalla vetrina.' : `In vetrina, posizione ${k}.`);
+    } else if (b.dataset.lang) { it.lang = b.dataset.lang; touch(); draw(); }
     else if (b.dataset.var) { it.variant = b.dataset.var; touch(); draw(); }
     else if (b.dataset.cond) { it.cond = b.dataset.cond; touch(); draw(); }
     else if (b.dataset.qty) {
@@ -2686,6 +2749,7 @@ function sealedList() {
 function renderSealedList() {
   const list = sealedList();
   $('col-grid').classList.remove('list');
+  $('screen-collection').classList.remove('vetrina');
   $('col-view').hidden = true;
   $('col-grid').innerHTML = list.map(sealedTileHtml).join('');
   $('col-more').innerHTML = '';
@@ -4030,7 +4094,11 @@ function bind() {
     else colF[k] = typeof colF[k] === 'boolean' ? false : '';
     renderCollection();
   });
-  $('col-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
+  $('col-grid').addEventListener('click', (e) => {
+    const f = e.target.closest('[data-vfree]');
+    if (f) return openShowPicker(Number(f.dataset.vfree));
+    const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item);
+  });
   $('install-box').addEventListener('click', installAction);
   $('col-view').addEventListener('click', () => { colView = colView === 'list' ? 'grid' : 'list'; setPref('colView', colView); colLimit = 120; renderCollection(); });
   $('col-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b && b.dataset.k !== colKind) { colKind = b.dataset.k; setPref('colKind', colKind); colLimit = 120; renderCurrent(); } });
