@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 45;
+const APP_VERSION = 46;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -1082,7 +1082,9 @@ function openItem(id, ids) {
   const L = openLayer('', { onClose: () => { mergeDupes(); renderCurrent(); } });
   bindTilt(L.sheet);
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
+  let sliding = false, redraw = false;
   const draw = () => {
+    if (sliding) { redraw = true; return; } // durante lo sfogliare si ridisegna alla fine, per non far saltare la carta
     if (!state.items.includes(it)) return;
     const unit = unitValue(it);
     const s = setInfo(it.setId);
@@ -1091,6 +1093,7 @@ function openItem(id, ids) {
     const isJa = it.lang === 'ja';
     const pos = nav.indexOf(it.id);
     L.sheet.innerHTML = `${sheetHead(it.name, 'card').replace('</h2>', `</h2>${pos >= 0 && nav.length > 1 ? `<span class="nav-pos">${pos + 1} di ${numFmt.format(nav.length)}</span>` : ''}`)}
+      <div class="swipe-body">
       <div class="big-card">
         <div class="tilt">${imgTag(it.img, 'cimg', 'high', it.name)}<i class="glare" aria-hidden="true"></i></div>
         <div class="big-info">
@@ -1116,8 +1119,19 @@ function openItem(id, ids) {
       ${it.notes || notesOpen ? `<div class="field"><label for="i-notes">Note</label><textarea id="i-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>` : '<button class="btn ghost small more-btn" data-act="notes">+ Note</button>'}
       <div class="sheet-actions">${it.list
         ? '<button class="btn primary" data-act="got">L\'ho preso</button><button class="btn danger" data-act="del">Togli dai desideri</button>'
-        : '<button class="btn danger" data-act="del">Elimina</button><button class="btn primary" data-close>Fatto</button>'}</div>`;
+        : '<button class="btn danger" data-act="del">Elimina</button><button class="btn primary" data-close>Fatto</button>'}</div>
+      </div>`;
     bindPlaceSelect(L.sheet.querySelector('#i-place'), (v) => { it.place = v; touch(); draw(); });
+    preloadNear();
+  };
+  // Le immagini grandi della carta prima e di quella dopo, scaricate in anticipo: sfogliando non c'è il vuoto.
+  const preloadNear = () => {
+    const k = nav.indexOf(it.id);
+    if (k < 0) return;
+    for (const j of [k - 1, k + 1]) {
+      const o = j >= 0 && j < nav.length ? state.items.find((x) => x.id === nav[j]) : null;
+      if (o && o.img) new Image().src = imgSrc(o.img, 'high');
+    }
   };
   L.refresh = draw;
   const load = () => {
@@ -1131,28 +1145,76 @@ function openItem(id, ids) {
   };
   draw();
   load();
-  // Scorrimento: almeno 80 punti in orizzontale, molto più che in verticale, in meno di 0,7 secondi.
-  // Un movimento piccolo o lento sulla carta resta l'inclinazione; mentre si scrive in un campo non si cambia carta.
-  const go = (d) => {
-    const k = nav.indexOf(it.id) + d;
-    const next = k >= 0 && k < nav.length ? state.items.find((x) => x.id === nav[k]) : null;
-    if (!next) { if (!stillMotion()) L.sheet.animate([{ transform: 'none' }, { transform: `translateX(${-d * 14}px)` }, { transform: 'none' }], { duration: 220 }); return; }
-    it = next; detail = null; notesOpen = false;
+  // Sfogliare: se il dito parte in orizzontale il contenuto della scheda lo segue (la riga in alto resta ferma) e la carta non si inclina;
+  // se parte in verticale o in tondo resta l'inclinazione. Lasciando oltre un terzo della larghezza, o con un colpo veloce,
+  // la carta esce di lato ed entra la successiva; altrimenti torna al suo posto. Prima e ultima fanno l'elastico.
+  // Mentre si scrive in un campo non si sfoglia.
+  const neighbor = (d) => { const k = nav.indexOf(it.id) + d; return k >= 0 && k < nav.length ? state.items.find((x) => x.id === nav[k]) : null; };
+  const body = () => L.sheet.querySelector('.swipe-body');
+  const slide = (el, x, ms) => new Promise((res) => {
+    el.style.transition = ms ? `transform ${ms}ms cubic-bezier(.2,.7,.3,1)` : 'none';
+    el.style.transform = x ? `translateX(${x}px)` : '';
+    if (!ms) return res();
+    let done = false;
+    const fin = () => { if (!done) { done = true; res(); } };
+    el.addEventListener('transitionend', fin, { once: true });
+    setTimeout(fin, ms + 60);
+  });
+  const finish = () => { sliding = false; if (redraw) { redraw = false; draw(); } };
+  const go = async (d, from) => {
+    const next = neighbor(d), el = body();
+    if (!el) return;
+    if (!next) { await slide(el, 0, 220); return finish(); }
+    const w = L.sheet.clientWidth;
+    if (!stillMotion()) await slide(el, -d * w, Math.max(110, 220 * (1 - Math.abs(from || 0) / w)));
+    it = next; detail = null; notesOpen = false; redraw = false;
+    sliding = false;
     L.sheet.scrollTop = 0;
     draw();
+    sliding = true;
+    const nb = body();
+    if (nb && !stillMotion()) {
+      await slide(nb, d * w, 0);
+      void nb.offsetWidth;
+      await slide(nb, 0, 230);
+    }
+    finish();
     load();
-    if (!stillMotion()) L.sheet.animate([{ transform: `translateX(${d * 70}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 200, easing: 'ease-out' });
   };
   if (nav.length > 1 && nav.includes(it.id)) {
+    L.sheet.classList.add('swipe-card');
     let sw = null;
     const typing = () => { const a = document.activeElement; return a && L.sheet.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
-    L.sheet.addEventListener('touchstart', (e) => { sw = e.touches.length === 1 && !typing() ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null; }, { passive: true });
-    L.sheet.addEventListener('touchend', (e) => {
-      if (!sw) return;
-      const p = e.changedTouches[0], dx = p.clientX - sw.x, dy = p.clientY - sw.y, dt = Date.now() - sw.t;
-      sw = null;
-      if (Math.abs(dx) >= 80 && Math.abs(dx) > Math.abs(dy) * 2 && dt < 700) go(dx < 0 ? 1 : -1);
+    L.sheet.addEventListener('touchstart', (e) => {
+      sw = e.touches.length === 1 && !typing() && !sliding ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), mode: '', dx: 0 } : null;
     }, { passive: true });
+    L.sheet.addEventListener('touchmove', (e) => {
+      if (!sw) return;
+      const p = e.touches[0], dx = p.clientX - sw.x, dy = p.clientY - sw.y;
+      if (!sw.mode) {
+        if (Math.hypot(dx, dy) < 9) return;
+        sw.mode = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'h' : 'v';
+        if (sw.mode === 'h') { sliding = true; L.sheet.classList.add('swiping'); L.sheet.querySelectorAll('.tilt').forEach((t) => { t.style.transform = ''; t.classList.remove('on'); }); }
+      }
+      if (sw.mode !== 'h') return;
+      e.preventDefault();
+      sw.dx = neighbor(dx < 0 ? 1 : -1) ? dx : dx * 0.25;
+      const el = body();
+      if (el) { el.style.transition = 'none'; el.style.transform = `translateX(${sw.dx}px)`; }
+    }, { passive: false });
+    const end = (e) => {
+      if (!sw) return;
+      const g = sw;
+      sw = null;
+      if (g.mode !== 'h') return;
+      L.sheet.classList.remove('swiping');
+      const w = L.sheet.clientWidth, dt = Date.now() - g.t, d = g.dx < 0 ? 1 : -1;
+      const far = Math.abs(g.dx) > w / 3 || (Math.abs(g.dx) > 50 && dt < 280);
+      if (e.type === 'touchend' && far && neighbor(d)) go(d, g.dx);
+      else { const el = body(); (el ? slide(el, 0, 220) : Promise.resolve()).then(finish); }
+    };
+    L.sheet.addEventListener('touchend', end, { passive: true });
+    L.sheet.addEventListener('touchcancel', end, { passive: true });
   }
   L.sheet.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-lang],[data-var],[data-cond],[data-qty],[data-act],[data-show]');
@@ -4072,7 +4134,7 @@ function bindTilt(root) {
   let start = null;
   const card = (e) => e.target.closest && e.target.closest('.tilt');
   const set = (t, x, y) => {
-    if (stillMotion()) return;
+    if (stillMotion() || root.classList.contains('swiping')) return;
     t.style.transform = `perspective(900px) rotateX(${((0.5 - y) * 16).toFixed(2)}deg) rotateY(${((x - 0.5) * 18).toFixed(2)}deg)`;
     t.style.setProperty('--gx', (x * 100).toFixed(0) + '%');
     t.style.setProperty('--gy', (y * 100).toFixed(0) + '%');

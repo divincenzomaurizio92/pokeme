@@ -655,3 +655,6 @@ h2 .qhelp { margin-left: 6px; position: relative; top: -2px; }
 #vp-q { width: 100%; margin: 4px 0 8px; }
 /* Scheda della carta: posizione nella lista («12 di 120») */
 .sheet-head .nav-pos { flex: none; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Sfogliare tra le carte: il contenuto segue il dito, senza barra orizzontale */
+.sheet.swipe-card { overflow-x: hidden; touch-action: pan-y; }
+.sheet.swipe-card .swipe-body { will-change: transform; }
