@@ -1,13 +1,16 @@
 // PokeME · funzione «pokemon-valore» (20/12/2026).
 // La chiama pg_cron ogni ora con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»), e decide da sola cosa fare:
 //  · di notte, dalle 5 (ora di Roma), una volta al giorno: valore della collezione in pokemon_value_history
-//    (carte con i prezzi Cardmarket da TCGdex, come nell'app; sigillati dai negozi collegati, poi valore scritto a mano, poi prezzo pagato)
+//    (carte con i prezzi Cardmarket da TCGdex, come nell'app; sigillati: prezzo Cardmarket del prodotto collegato, poi negozi collegati
+//    solo se disponibili, poi valore scritto a mano, poi prezzo pagato). Prima scarica il listino Cardmarket dei sigillati
+//    (file pubblici di Cardmarket, aggiornati verso le 3) e lo salva in pokemon_cm_sealed, che l'app usa per collegarli;
 //    e avvisi sulle carte (in pokemon_alerts: le manda pokemon-negozi, di notte restano per le 8), al massimo uno per carta a settimana:
-//    📈 salita molto, 📉 crollata (solo carte da almeno 10 €), 🎯 desiderio sotto il prezzo massimo scritto nell'app,
+//    📈 salita molto, 📉 crollata (solo carte da almeno 10 €; lo stesso per i sigillati collegati a Cardmarket), 🎯 desiderio sotto il prezzo massimo scritto nell'app,
 //    📗 desiderio di un Pokémon che manca nel Pokédex sceso di prezzo (almeno −15% e −1 € in una settimana);
 //  · la domenica dalle 5: la copia di sicurezza di carte, sigillati e impostazioni in pokemon_backups (si tengono le ultime 8);
 //  · la domenica dalle 20: il riepilogo della settimana su Telegram (carte, Pokémon nuovi, valore, carte salite, offerte dei negozi).
-// Body facoltativo: {"forza": "notte"}, {"forza": "copia"} o {"forza": "domenica"} per provarle subito; {"prova": true} con "forza" → risponde senza salvare né mandare.
+// Body facoltativo: {"forza": "notte"}, {"forza": "copia"}, {"forza": "domenica"} o {"forza": "cardmarket"} (solo il listino) per provarle subito;
+// {"prova": true} con "forza" → risponde senza salvare né mandare.
 const SB = Deno.env.get("SUPABASE_URL")!, SK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const H = { apikey: SK, Authorization: `Bearer ${SK}`, "Content-Type": "application/json" };
 async function db(path: string, init: RequestInit = {}) {
@@ -93,7 +96,40 @@ async function cardPrices(cards: any[]) {
   }
   return prices;
 }
-async function sealedUnits(sealed: any[]) {
+// ---------- Listino Cardmarket dei sigillati ----------
+// Due file pubblici di Cardmarket per i Pokémon (gioco 6): l'elenco dei prodotti non singoli (sigillati) e il listino prezzi di tutto.
+// Il listino pesa circa 16 MB: si leggono solo le voci dei sigillati, una per una, senza trasformare tutto il file.
+const CM = "https://downloads.s3.cardmarket.com/productCatalog";
+const cmPrice = (r: any) => (r ? Number(r.trend) || Number(r.avg) || Number(r.low) || null : null);
+async function cmSealedUpdate(dry: boolean) {
+  const pl = await fetch(`${CM}/productList/products_nonsingles_6.json`);
+  if (!pl.ok) throw new Error(`Cardmarket prodotti ${pl.status}`);
+  const prods: any[] = (await pl.json())?.products || [];
+  const ids = new Set(prods.map((p) => Number(p.idProduct)));
+  const pg = await fetch(`${CM}/priceGuide/price_guide_6.json`);
+  if (!pg.ok) throw new Error(`Cardmarket listino ${pg.status}`);
+  const txt = await pg.text();
+  const g = new Map<number, any>();
+  for (const m of txt.matchAll(/\{"idProduct":(\d+),[^{}]*\}/g)) { const id = Number(m[1]); if (ids.has(id)) { try { g.set(id, JSON.parse(m[0])); } catch { /* voce rovinata */ } } }
+  const now = new Date().toISOString();
+  const rows = prods.map((p) => { const o = g.get(Number(p.idProduct)) || {}; return { id_product: Number(p.idProduct), name: String(p.name || ""), category: p.categoryName || null, id_expansion: p.idExpansion ?? null, trend: o.trend ?? null, low: o.low ?? null, avg: o.avg ?? null, updated_at: now }; });
+  if (!dry) for (let i = 0; i < rows.length; i += 1000) await db("pokemon_cm_sealed?on_conflict=id_product", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows.slice(i, i + 1000)) });
+  return new Map(rows.map((r) => [r.id_product, r]));
+}
+// Il listino una volta sola per giro; se Cardmarket non risponde si usa l'ultimo salvato.
+let cmCache: Map<number, any> | null = null, cmNote = "";
+async function cmSealed(dry: boolean) {
+  if (cmCache) return cmCache;
+  try { cmCache = await cmSealedUpdate(dry); cmNote = `aggiornato: ${cmCache.size} prodotti`; }
+  catch (e) {
+    cmNote = `non aggiornato (${String(e).slice(0, 80)}), uso l'ultimo salvato`;
+    const rows: any[] = [];
+    for (let off = 0; ; off += 1000) { const part = await db(`pokemon_cm_sealed?select=id_product,name,trend,low,avg&order=id_product&limit=1000&offset=${off}`); rows.push(...(part || [])); if (!part || part.length < 1000) break; }
+    cmCache = new Map(rows.map((r) => [Number(r.id_product), r]));
+  }
+  return cmCache;
+}
+async function sealedUnits(sealed: any[], cm: Map<number, any>) {
   const links = sealed.flatMap((i) => (i.links || []).map((l: any) => `${l.shop}:${l.pid}`));
   const prods = new Map<string, any>();
   const byShop = new Map<string, string[]>();
@@ -102,9 +138,12 @@ async function sealedUnits(sealed: any[]) {
     const rows = await db(`pokemon_shop_products?select=shop,pid,price,available&shop=eq.${encodeURIComponent(s)}&pid=in.(${pids.map((p) => `"${p.replace(/"/g, "")}"`).join(",")})`);
     for (const r of rows || []) prods.set(`${r.shop}:${r.pid}`, r);
   }
+  // Come nell'app (sealedUnit): Cardmarket, poi negozi solo se disponibili (il prezzo di un esaurito è il vecchio listino), poi a mano, poi pagato.
   return (i: any) => {
-    const ps = (i.links || []).map((l: any) => prods.get(`${l.shop}:${l.pid}`)).filter((p: any) => p && p.price != null);
-    if (ps.length) { const av = ps.filter((p: any) => p.available); return Math.min(...(av.length ? av : ps).map((p: any) => Number(p.price))); }
+    const c = i.cm ? cmPrice(cm.get(Number(i.cm))) : null;
+    if (c) return c;
+    const av = (i.links || []).map((l: any) => prods.get(`${l.shop}:${l.pid}`)).filter((p: any) => p && p.price != null && p.available);
+    if (av.length) return Math.min(...av.map((p: any) => Number(p.price)));
     return i.value != null ? Number(i.value) : i.paid != null ? Number(i.paid) : null;
   };
 }
@@ -121,7 +160,10 @@ async function night(col: string, day: string, dry: boolean) {
   const prices: Record<string, number> = {};
   for (const i of cards) if (all[priceKey(i)]) prices[priceKey(i)] = all[priceKey(i)];
   for (const i of dexWishes) if (all[priceKey(i)]) prices["w:" + priceKey(i)] = all[priceKey(i)];
-  const unitS = await sealedUnits(sealed);
+  const cm = await cmSealed(dry);
+  const unitS = await sealedUnits(sealed, cm);
+  // Prezzi Cardmarket dei sigillati collegati, con «s:» davanti: servono al grafico e agli avvisi della settimana dopo.
+  for (const i of sealed) { const c = i.cm ? cmPrice(cm.get(Number(i.cm))) : null; if (c) prices["s:" + i.cm] = Math.round(c * 100) / 100; }
   const valueCards = cards.reduce((s, i) => s + (prices[priceKey(i)] || 0) * (Number(i.qty) || 1), 0);
   const valueSealed = sealed.reduce((s, i) => s + (unitS(i) || 0) * (Number(i.qty) || 1), 0);
   const row = { collection_id: col, day, value_cards: Math.round(valueCards * 100) / 100, value_sealed: Math.round(valueSealed * 100) / 100,
@@ -149,6 +191,25 @@ async function night(col: string, day: string, dry: boolean) {
       }
     }
   }
+  // Sigillati collegati a Cardmarket: saliti o crollati, con le stesse soglie delle carte.
+  if (old) {
+    const seenS = new Set<string>();
+    for (const i of sealed) {
+      if (!i.cm || seenS.has(String(i.cm))) continue;
+      seenS.add(String(i.cm));
+      const k = "s:" + i.cm, a = Number(old.prices?.[k]), b = prices[k];
+      const nome = `📦 ${i.name}`;
+      if (a > 0 && b && b - a >= RISE_EUR && b >= a * (1 + RISE_PCT)) {
+        const txt = `📈 ${nome} è salito del ${Math.round((b / a - 1) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
+        rises.push(txt);
+        if (!dry) await addAlert("rise", `rise:${col}:${k}:${week}`, txt);
+      } else if (a >= FALL_MIN && b && b <= a * (1 - FALL_PCT)) {
+        const txt = `📉 ${nome} è sceso del ${Math.round((1 - b / a) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
+        falls.push(txt);
+        if (!dry) await addAlert("fall", `fall:${col}:${k}:${week}`, txt);
+      }
+    }
+  }
   // Desideri: il prezzo Cardmarket di oggi è sotto il prezzo massimo scritto nell'app.
   for (const i of wishes) {
     const b = all[priceKey(i)], max = Number(i.max);
@@ -168,7 +229,7 @@ async function night(col: string, day: string, dry: boolean) {
     }
   }
   if (!dry) await db("pokemon_value_history?on_conflict=collection_id,day", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([row]) });
-  return { carte: row.cards, prezzi: Object.keys(prices).length, valore_carte: row.value_cards, valore_sigillati: row.value_sealed, pokedex: row.dex, salite: rises, scese: falls, desideri: wished, pokedex_scese: dexed, desideri_pokedex: dexWishes.length };
+  return { cardmarket: cmNote, sigillati_cardmarket: sealed.filter((i) => i.cm && prices["s:" + i.cm]).length, carte: row.cards, prezzi: Object.keys(prices).length, valore_carte: row.value_cards, valore_sigillati: row.value_sealed, pokedex: row.dex, salite: rises, scese: falls, desideri: wished, pokedex_scese: dexed, desideri_pokedex: dexWishes.length };
 }
 
 // ---------- Domenica mattina: la copia di sicurezza ----------
@@ -265,6 +326,12 @@ Deno.serve(async (req) => {
   try { b = await req.json(); } catch { /* nessun body */ }
   const { hour, day, sunday: isSunday } = rome();
   const dry = Boolean(b?.prova);
+  if (b?.forza === "cardmarket") {
+    const m = await cmSealedUpdate(dry);
+    const vals = [...m.values()];
+    return out({ ok: true, prodotti: vals.length, con_prezzo: vals.filter((r) => cmPrice(r)).length, salvato: !dry,
+      esempi: vals.filter((r) => /30th Celebration Elite Trainer Box$|Perfect Order Elite Trainer Box/.test(r.name)).map((r) => `${r.name}: ${r.trend}`) });
+  }
   const cols = (await db("pokemon_collections?select=id")) || [];
   const report: Record<string, unknown> = {};
   for (const { id: col } of cols) {

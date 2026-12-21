@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 31;
+const APP_VERSION = 32;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -2507,9 +2507,20 @@ let colKind = pref('colKind', 'cards');
 let sF = { type: '', set: '', lang: '', place: '', shop: '', sort: 'recent' };
 const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const dateIt = (s) => { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}/${m}/${y}`; };
-/* Valore di un sigillato: dai negozi collegati, poi quello scritto a mano, poi il prezzo pagato. */
-function sealedSrc(it) { return shopValue(it) != null ? 'shop' : it.value != null ? 'manual' : it.paid != null ? 'paid' : null; }
-function sealedUnit(it) { const s = shopValue(it); return s != null ? s : it.value != null ? it.value : it.paid != null ? it.paid : null; }
+/* Valore di un sigillato: il prezzo di tendenza di Cardmarket del prodotto collegato, poi i negozi collegati (solo se disponibile:
+   il prezzo di un esaurito è il vecchio listino), poi quello scritto a mano, poi il prezzo pagato. Lo stesso ordine nella funzione notturna. */
+function sealedSrc(it) { return cmValue(it) != null ? 'cm' : shopValue(it) != null ? 'shop' : it.value != null ? 'manual' : it.paid != null ? 'paid' : null; }
+function sealedUnit(it) {
+  const c = cmValue(it); if (c != null) return c;
+  const s = shopValue(it); return s != null ? s : it.value != null ? it.value : it.paid != null ? it.paid : null;
+}
+/* Guadagno rispetto al prezzo pagato (a pezzo), se il valore non è il prezzo pagato stesso. */
+function sealedGain(it) {
+  const u = sealedUnit(it), src = sealedSrc(it);
+  if (u == null || it.paid == null || src === 'paid') return null;
+  const diff = u - it.paid;
+  return { diff, pct: it.paid ? Math.round((diff / it.paid) * 100) : null };
+}
 function sealedValue(it) { const u = sealedUnit(it); return u == null ? null : u * (it.qty || 1); }
 function sealedName(type, setId) {
   const s = setId ? setInfo(setId) : null;
@@ -2580,7 +2591,7 @@ function sealedTileHtml(it) {
     ${sealedLogo(it, 'img')}
     ${(it.qty || 1) > 1 ? `<span class="qty">×${it.qty}</span>` : ''}
     ${it.lang !== 'it' ? `<span class="flag">${LANG_SHORT[it.lang]}</span>` : ''}
-    <div class="cap"><b>${esc(it.name)}</b><span>${esc(SEALED_LABEL[it.type] || '')}</span><span>${v != null ? money(v) + (sealedSrc(it) === 'paid' ? ' <i class="paidmark">pagato</i>' : '') : '&nbsp;'}${(() => { const pv = paidVsToday(it); return pv && pv.pct != null && pv.pct !== 0 ? ` <i class="pvmark ${pv.pct > 0 ? 'up' : 'down'}">${pv.pct > 0 ? '+' : ''}${pv.pct}%</i>` : ''; })()}</span></div>
+    <div class="cap"><b>${esc(it.name)}</b><span>${esc(SEALED_LABEL[it.type] || '')}</span><span>${v != null ? money(v) + (sealedSrc(it) === 'paid' ? ' <i class="paidmark">pagato</i>' : '') : '&nbsp;'}${(() => { const g = sealedGain(it); return g && g.pct != null && g.pct !== 0 ? ` <i class="pvmark ${g.pct > 0 ? 'up' : 'down'}">${g.pct > 0 ? '+' : ''}${g.pct}%</i>` : ''; })()}</span></div>
   </button>`;
 }
 function sealedList() {
@@ -2768,12 +2779,13 @@ function openSealed(it) {
     const s = it.setId ? setInfo(it.setId) : null;
     const unit = sealedUnit(it);
     const pv = paidVsToday(it);
-    const gain = pv && pv.diff != null ? pv.diff * (it.qty || 1) : it.value != null && it.paid != null ? (it.value - it.paid) * (it.qty || 1) : null;
-    const pct = pv && pv.pct != null ? pv.pct : gain != null && it.paid ? Math.round(((it.value - it.paid) / it.paid) * 100) : null;
+    const g = sealedGain(it), src = sealedSrc(it);
+    const gain = g ? g.diff * (it.qty || 1) : null, pct = g ? g.pct : null;
     const pvHtml = pv ? `<div class="pv ${pv.diff == null ? '' : pv.diff < 0 ? 'cheaper' : pv.diff > 0 ? 'dearer' : ''}">
         <div class="pv-row"><span>Pagato</span><b>${it.paid != null ? money(it.paid) : '—'}</b></div>
         <div class="pv-row"><span>Oggi da ${esc(SHOP_NAMES[pv.best.shop] || pv.best.shop)}${pv.best.available ? '' : ' (esaurito)'}</span><b>${money(pv.today)}</b></div>
-        <p>${pv.diff == null ? 'Scrivi il prezzo pagato per vedere se conviene ricomprarlo.'
+        <p>${!pv.best.available ? 'Ora è esaurito: questo è il suo ultimo prezzo di listino.'
+          : pv.diff == null ? 'Scrivi il prezzo pagato per vedere se conviene ricomprarlo.'
           : pv.diff < -0.009 ? `Costa ${money(-pv.diff)} meno di quanto l'avete pagato (${pv.pct}%): ${pv.best.available ? 'potete comprarne altri a meno.' : 'ma ora è esaurito.'}`
           : pv.diff > 0.009 ? `È salito di ${money(pv.diff)} (+${pv.pct}%) da quando l'avete comprato.`
           : 'Costa come l\'avete pagato.'}</p></div>` : '';
@@ -2784,11 +2796,12 @@ function openSealed(it) {
           <b>${esc(it.name)}</b>
           <div class="m">${esc(SEALED_LABEL[it.type] || '')} · ${esc(LANGS[it.lang])}</div>
           <div class="m">${esc(s ? s.name : 'Nessuna / più espansioni')}</div>
-          <div class="m" style="margin-top:8px">Valore${(it.qty || 1) > 1 ? ' a pezzo' : ''}<br><span class="price">${money(unit)}</span>${sealedSrc(it) === 'shop' ? '<br>dai negozi collegati' : sealedSrc(it) === 'paid' ? '<br><span class="paidmark">è il prezzo pagato: collegatelo ai negozi o scrivete il valore</span>' : it.valueAt ? `<br>aggiornato il ${new Date(it.valueAt).toLocaleDateString('it-IT')}` : ''}</div>
+          <div class="m" style="margin-top:8px">Valore${(it.qty || 1) > 1 ? ' a pezzo' : ''}<br><span class="price">${money(unit)}</span>${src === 'cm' ? '<br>da Cardmarket (prezzo di tendenza)' : src === 'shop' ? '<br>dai negozi collegati' : src === 'paid' ? '<br><span class="paidmark">è il prezzo pagato: collegatelo a Cardmarket o scrivete il valore</span>' : it.valueAt ? `<br>aggiornato il ${new Date(it.valueAt).toLocaleDateString('it-IT')}` : ''}</div>
           ${gain != null ? `<div class="m gain ${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}${pct != null ? ` (${pct >= 0 ? '+' : ''}${pct}%)` : ''}</div>` : ''}
         </div>
       </div>
       <div class="photo-btns"><button class="btn ghost small" id="so-photo">${it.photo ? 'Cambia foto' : 'Foto del prodotto'}</button>${it.photo ? '<button class="btn ghost small" id="so-nophoto">Togli foto</button>' : ''}<input type="file" id="so-file" accept="image/*" hidden></div>
+      ${cmHtml(it)}
       ${pvHtml}
       <div class="field"><label>Tipo</label><div class="chips">${SEALED_TYPES.map(([k, t]) => `<button class="chip${it.type === k ? ' on' : ''}" data-stype="${k}">${t}</button>`).join('')}</div></div>
       <div class="field"><label>Lingua</label><div class="chips">${['it', 'en', 'ja'].map((l) => `<button class="chip${it.lang === l ? ' on' : ''}" data-slang="${l}">${LANGS[l]}</button>`).join('')}</div></div>
@@ -2823,6 +2836,11 @@ function openSealed(it) {
     else if (e.target.closest('#so-photo')) L.sheet.querySelector('#so-file').click();
     else if (e.target.closest('#so-nophoto')) { delete it.photo; touch(); draw(); }
     else if (e.target.closest('[data-sdel]')) removeItem(it, true);
+    else if (e.target.closest('#so-cm')) {
+      if (!cmProds) { toast('Il listino di Cardmarket non è ancora caricato: accedi in Altro e riprova.'); loadCm(true); return; }
+      openCmPicker(it, draw);
+    } else if (e.target.closest('[data-cmok]')) { setItemCm(it, cmById.get(Number(e.target.closest('[data-cmok]').dataset.cmok))); touch(); draw(); }
+    else if (e.target.closest('[data-cmoff]')) { delete it.cm; delete it.cmName; touch(); draw(); }
     else if (e.target.closest('#so-link')) {
       if (!shopProds) { toast('I negozi non sono ancora caricati: accedi in Altro e riprova.'); loadShops(); return; }
       openLinkPicker(it, draw);
@@ -2895,6 +2913,7 @@ function loadShops(force) {
     if (typeof sb !== 'undefined' && sb && cloudUser && navigator.onLine && (force || Date.now() - shopAt > 10 * 60000)) {
       try { const d = await fetchShops(); setShops(d, Date.now()); idbPut('cache', 'shops', { at: shopAt, data: d }); } catch (e) { console.warn('negozi', e); }
     }
+    await loadCm(force).catch(() => {});
     if (shopProds) autoLinkAll();
     return shopProds;
   })().finally(() => { shopLoading = null; });
@@ -2947,12 +2966,149 @@ function paidVsToday(it) {
   return { best, today, diff, pct: it.paid ? Math.round((diff / it.paid) * 100) : null };
 }
 const watchOf = (p) => state.items.find((i) => isSealed(i) && i.list === 'wish' && i.watch && i.watch.shop === p.shop && String(i.watch.pid) === String(p.pid));
+/* Il prezzo più basso tra i negozi collegati, solo tra i prodotti disponibili. */
 function shopValue(it) {
   if (!it.links || !it.links.length) return null;
-  const ps = it.links.map((l) => shopByKey.get(l.shop + ':' + l.pid)).filter((p) => p && p.price != null);
-  if (!ps.length) return null;
-  const av = ps.filter((p) => p.available);
-  return Math.min(...(av.length ? av : ps).map((p) => Number(p.price)));
+  const av = it.links.map((l) => shopByKey.get(l.shop + ':' + l.pid)).filter((p) => p && p.price != null && p.available);
+  return av.length ? Math.min(...av.map((p) => Number(p.price))) : null;
+}
+
+/* ================= CARDMARKET =================
+   Il listino dei sigillati Pokémon di Cardmarket (file pubblici), salvato ogni notte su DR HUB dalla funzione pokemon-valore
+   nella tabella pokemon_cm_sealed. Un sigillato si collega a un prodotto (it.cm = idProduct, it.cmName = nome):
+   il suo prezzo di tendenza diventa il valore. L'app propone il prodotto, ma lo collega solo quando confermate. */
+let cmProds = null, cmAt = 0, cmLoading = null, cmById = new Map();
+const cmPrice = (p) => (p ? Number(p.trend) || Number(p.avg) || Number(p.low) || null : null);
+const cmCat = (p) => String(p.category || '').replace(/^Pokémon /, '').replace(/^PCG /, '');
+const cmUrl = (name) => `https://www.cardmarket.com/it/Pokemon/Products/Search?searchString=${encodeURIComponent(name)}`;
+function cmValue(it) { return it.cm ? cmPrice(cmById.get(Number(it.cm))) : null; }
+function setCm(d, at) { cmProds = d; cmAt = at; cmById = new Map(d.map((p) => [Number(p.id_product), p])); }
+async function fetchCm() {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from('pokemon_cm_sealed').select('id_product,name,category,trend,low,avg').order('id_product').range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) break;
+  }
+  return out;
+}
+/* I prezzi cambiano una volta per notte: si riscaricano al massimo ogni 6 ore. */
+function loadCm(force) {
+  if (cmLoading) return cmLoading;
+  cmLoading = (async () => {
+    if (!cmProds) { const c = await idbGet('cache', 'cm'); if (c && c.data) setCm(c.data, c.at); }
+    if (typeof sb !== 'undefined' && sb && cloudUser && navigator.onLine && (force || Date.now() - cmAt > 6 * 3600e3)) {
+      try { const d = await fetchCm(); if (d.length) { setCm(d, Date.now()); idbPut('cache', 'cm', { at: cmAt, data: d }); } } catch (e) { console.warn('cardmarket', e); }
+    }
+    return cmProds;
+  })().finally(() => { cmLoading = null; });
+  return cmLoading;
+}
+function setItemCm(it, p) {
+  if (!p) return;
+  it.cm = Number(p.id_product); it.cmName = p.name;
+}
+/* Proposta automatica: i nomi di Cardmarket sono in inglese, quindi si usa il nome inglese dell'espansione
+   e si traducono le parole più comuni scritte nel nome del sigillato. */
+// Le categorie di Cardmarket giuste per ogni tipo, e le parole che un prodotto di quel tipo può avere nel nome.
+const CM_CAT = { etb: ['Elite Trainer Boxes'], box: ['Display'], pack: ['Booster'], blister: ['Blisters'], tin: ['Tins'], premium: ['Box Set', 'Theme Decks', 'Coins', 'Lot', 'Trainer Kits', 'PCG Set'] };
+const CM_OK = { etb: ['elite', 'trainer', 'box'], box: ['booster', 'box', 'display'], pack: ['booster', 'pack', 'sleeved'], blister: ['blister', 'booster', 'pack', 'checklane'],
+  tin: ['tin', 'mini'], premium: ['premium', 'collection', 'box', 'set', 'deck', 'special', 'ultra', 'figure', 'pin', 'showcase', 'binder', 'coin', 'poster', 'battle'] };
+// Parole che dicono un altro tipo di prodotto: se non sono del tipo scelto, il prodotto è quasi certamente un altro.
+const CM_OTHER = new Set(['tin', 'mini', 'blister', 'bundle', 'sticker', 'deck', 'figure', 'binder', 'pin', 'coin', 'sleeves', 'sleeved', 'case', 'showcase', 'display',
+  'booster', 'elite', 'trainer', 'collection', 'premium', 'poster', 'battle', 'build', 'checklane', 'pack']);
+const CM_TR = { statuina: 'figure', statuine: 'figure', collezione: 'collection', speciale: 'special', upc: 'ultra premium collection', etb: 'elite trainer box',
+  mazzo: 'deck', mazzi: 'deck', allenatore: 'trainer', scatola: 'box', bustina: 'booster', bustine: 'booster', anniversario: 'celebration', '30': '30th' };
+const CM_STOP = new Set(['di', 'del', 'della', 'e', 'con', 'o', 'la', 'il', 'the', 'and', 'pokemon', 'tcg', 'of', 'a']);
+// Parole che dicono solo il tipo di prodotto: non contano come «parole in più».
+const CM_TYPE = new Set(['elite', 'trainer', 'box', 'booster', 'display', 'collection', 'premium', 'tin', 'mini', 'blister', 'pack', 'set', 'deck', 'special', 'ultra', 'ex', 'bundle']);
+const cmWords = (t) => normTxt(t).replace(/[^a-z0-9]+/g, ' ').split(' ').flatMap((w) => (CM_TR[w] || w).split(' ')).filter((w) => w && !CM_STOP.has(w));
+function cmBase(it) {
+  const s = it.setId ? setInfo(it.setId) : null;
+  const tw = typeWords(it.type);
+  const set = [...new Set(cmWords(s ? s.nameEn || s.name : ''))];
+  const own = String(it.name || '').split('·').map((x) => x.trim()).filter((x) => x && !tw.includes(x) && (!s || ![s.name, s.nameEn, s.nameJa].includes(x))).join(' ');
+  const ownW = [...new Set(cmWords(own))].filter((w) => !set.includes(w));
+  return { set, own: ownW.filter((w) => !CM_TYPE.has(w)), ownAll: ownW, cat: CM_CAT[it.type] || [], okw: CM_OK[it.type] || [], ja: it.lang === 'ja' };
+}
+function cmScore(b, p) {
+  const w = new Set(cmWords(p.name)), n = normTxt(p.name);
+  let sc = 0, setHit = 0, ownHit = 0;
+  for (const x of b.set) if (w.has(x)) { sc += 3; setHit++; } else sc -= 4;
+  for (const x of b.own) if (w.has(x)) { sc += 2; ownHit++; } else sc -= 1;
+  const catOk = !b.cat.length || b.cat.some((c) => String(p.category || '').endsWith(c));
+  sc += catOk ? 3 : -3;
+  let other = 0;
+  for (const x of w) if (CM_OTHER.has(x) && !b.okw.includes(x) && !b.ownAll.includes(x)) { sc -= 5; other++; }
+  // Versioni in altre lingue: cinese (anche «S-Ch», «T-Ch» e i codici CSV/CS), indonesiano, thailandese, coreano.
+  const far = /chinese|indonesian|thai|korean|taiwan|\bs-ch\b|\bt-ch\b|^cs\d|^csv\d/.test(n);
+  if (far) sc -= 8;
+  const jp = /\bjp\b|japanese/.test(n);
+  if (b.ja) sc += jp ? 3 : -3; else if (jp) sc -= 8;
+  if (/pokemon center/.test(n)) sc -= 3;
+  if (/\bcase\b/.test(n)) sc -= 4;
+  sc -= [...w].filter((x) => !b.set.includes(x) && !b.own.includes(x) && !CM_TYPE.has(x)).length * 0.5;
+  // Si propone solo un prodotto dello stesso tipo, della stessa lingua (giapponese solo se giapponese) e con tutte le parole dell'espansione.
+  return { sc, ok: catOk && !other && !far && b.ja === jp && setHit === b.set.length && (b.set.length || ownHit) && ownHit * 2 >= b.own.length };
+}
+function cmRanked(it) {
+  const b = cmBase(it);
+  if (!cmProds || (!b.set.length && !b.own.length)) return [];
+  return cmProds.map((p) => ({ p, ...cmScore(b, p) })).filter((r) => r.ok).sort((x, y) => y.sc - x.sc);
+}
+function cmGuess(it) { const r = cmRanked(it)[0]; return r && r.sc > 0 ? r.p : null; }
+function cmRow(p, on, extra = '') {
+  const v = cmPrice(p);
+  return `<button class="lrow${on ? ' open' : ''}" data-cmpick="${p.id_product}"><span class="t"><b>${esc(p.name)}</b><span>${esc(cmCat(p))}</span></span><span class="r">${v ? money(v) : 'nessun prezzo'}</span>${extra}</button>`;
+}
+function cmHtml(it) {
+  let body;
+  if (it.cm) {
+    const p = cmById.get(Number(it.cm)), name = p ? p.name : it.cmName || 'Prodotto Cardmarket', v = cmPrice(p);
+    body = `<div class="list"><div class="lrow static"><span class="t"><b>${esc(name)}</b><span>${p ? esc(cmCat(p)) + ' · ' : ''}<a href="${esc(cmUrl(name))}" target="_blank" rel="noopener">apri su Cardmarket</a></span></span><span class="r">${v ? money(v) : '—'}</span><button class="mini-btn" data-cmoff aria-label="Scollega">×</button></div></div>
+      <button class="btn ghost small" id="so-cm" style="margin-top:6px">Cambia</button>`;
+  } else if (!cmProds) {
+    body = `<p class="hint">Il listino di Cardmarket arriva dopo l'accesso in Altro.</p><button class="btn ghost small" id="so-cm">Scegli su Cardmarket</button>`;
+  } else {
+    const g = cmGuess(it), v = cmPrice(g);
+    body = g ? `<div class="list"><div class="lrow static"><span class="t"><b>${esc(g.name)}</b><span>Proposta: ${esc(cmCat(g))}</span></span><span class="r">${v ? money(v) : '—'}</span></div></div>
+      <div class="photo-btns"><button class="btn primary small" data-cmok="${g.id_product}">Conferma</button><button class="btn ghost small" id="so-cm">Scegli un altro</button></div>`
+      : `<button class="btn ghost small" id="so-cm">Scegli su Cardmarket</button>`;
+  }
+  return `<div class="field"><label>Prezzo Cardmarket${!it.cm && cmProds && cmGuess(it) ? ' <small class="muted">· è giusto?</small>' : ''}</label>${body}</div>`;
+}
+function openCmPicker(it, done) {
+  const L = openLayer('');
+  L.sheet.innerHTML = `${sheetHead('Scegli su Cardmarket', 'link')}
+    <p class="hint">I nomi sono quelli di Cardmarket, in inglese. Il prezzo è quello di tendenza, uguale per italiano e inglese.</p>
+    <div class="searchbar"><input id="cm-q" type="search" value="" placeholder="Cerca, per esempio: 30th Celebration Elite" autocomplete="off" aria-label="Cerca il prodotto"></div>
+    <div class="list" id="cm-list"></div>`;
+  const b0 = cmBase(it);
+  const ranked = b0.set.length || b0.own.length ? (cmProds || []).map((p) => ({ p, sc: cmScore(b0, p).sc })).filter((r) => r.sc > -6).sort((x, y) => y.sc - x.sc) : [];
+  const draw = () => {
+    const q = cmWords(L.sheet.querySelector('#cm-q').value);
+    let list;
+    if (!q.length) list = ranked.slice(0, 40).map((r) => r.p);
+    else {
+      const b = cmBase(it);
+      list = (cmProds || []).filter((p) => { const w = cmWords(p.name); return q.every((x) => w.some((y) => y.startsWith(x))); })
+        .map((p) => [p, cmScore(b, p).sc]).sort((x, y) => y[1] - x[1]).slice(0, 60).map((x) => x[0]);
+    }
+    const cur = list.find((p) => Number(p.id_product) === Number(it.cm));
+    if (it.cm && !cur && cmById.get(Number(it.cm))) list.unshift(cmById.get(Number(it.cm)));
+    L.sheet.querySelector('#cm-list').innerHTML = list.length ? list.map((p) => cmRow(p, Number(p.id_product) === Number(it.cm))).join('')
+      : `<p class="hint">${q.length ? 'Nessun prodotto trovato: prova con meno parole.' : 'Scrivi il nome del prodotto in inglese.'}</p>`;
+  };
+  draw();
+  L.sheet.querySelector('#cm-q').addEventListener('input', debounce(draw, 200));
+  L.sheet.querySelector('#cm-list').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cmpick]');
+    if (!b) return;
+    setItemCm(it, cmById.get(Number(b.dataset.cmpick)));
+    it.updatedAt = Date.now(); saveState();
+    closeLayer().then(() => { if (done) done(); });
+  });
 }
 function shopList() {
   if (!shopProds) return [];
