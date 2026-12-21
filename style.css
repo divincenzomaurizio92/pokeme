@@ -657,4 +657,8 @@ h2 .qhelp { margin-left: 6px; position: relative; top: -2px; }
 .sheet-head .nav-pos { flex: none; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Sfogliare tra le carte: il contenuto segue il dito, senza barra orizzontale */
 .sheet.swipe-card { overflow-x: hidden; touch-action: pan-y; }
-.sheet.swipe-card .swipe-body { will-change: transform; }
+.swipe-strip { position: relative; will-change: transform; }
+.swipe-body.side { position: absolute; top: 0; left: calc(100% + 16px); width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+.swipe-body.side.prev { left: calc(-100% - 16px); }
+/* Tirare giù per chiudere: la barretta in cima alle finestre */
+.layer .sheet-head::before { content: ''; position: absolute; top: 4px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--line); }

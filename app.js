@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 46;
+const APP_VERSION = 47;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -647,9 +647,64 @@ function openLayer(html, opts) {
   document.body.appendChild(el);
   const layer = { el, sheet: el.firstChild, onClose: opts.onClose, refresh: null };
   layers.push(layer);
+  bindPullClose(layer);
   history.pushState({ pokeLayer: layers.length }, '');
   document.body.style.overflow = 'hidden';
   return layer;
+}
+/* Tirare giù per chiudere: dalla riga in alto sempre, dal resto quando la finestra è in cima. La finestra segue il dito
+   e lo sfondo si schiarisce; lasciando oltre un quarto dell'altezza, o con un colpo veloce, scende e si chiude.
+   Dall'immagine grande della carta il dito resta per inclinarla. */
+function bindPullClose(L) {
+  const { el, sheet } = L;
+  let p = null;
+  const scrolled = (t) => { for (let n = t; n && n !== sheet; n = n.parentElement) if (n.scrollTop > 0) return true; return false; };
+  el.addEventListener('touchstart', (e) => {
+    p = null;
+    const t = e.target;
+    if (e.touches.length !== 1 || layers[layers.length - 1] !== L || !sheet.contains(t)) return;
+    if (t.closest('.tilt, .vh-chart, textarea, input[type=range]') || scrolled(t)) return;
+    p = { x: e.touches[0].clientX, y: e.touches[0].clientY, head: !!t.closest('.sheet-head'), mode: '', dy: 0, pts: [] };
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (!p) return;
+    const q = e.touches[0], dx = q.clientX - p.x, dy = q.clientY - p.y;
+    const top = p.head || sheet.scrollTop <= 0;
+    if (!p.mode) {
+      if (dy > 0 && top && dy >= Math.abs(dx) && e.cancelable) e.preventDefault(); // niente «tira per aggiornare» del browser
+      if (Math.hypot(dx, dy) < 9) return;
+      p.mode = dy > 0 && top && dy > Math.abs(dx) * 1.2 ? 'pull' : 'no';
+      if (p.mode === 'pull') { sheet.style.animation = 'none'; sheet.style.transition = 'none'; el.style.transition = 'none'; }
+    }
+    if (p.mode !== 'pull') return;
+    if (e.cancelable) e.preventDefault();
+    p.dy = Math.max(0, dy);
+    p.pts.push([performance.now(), p.dy]);
+    if (p.pts.length > 6) p.pts.shift();
+    sheet.style.transform = p.dy ? `translate3d(0,${p.dy}px,0)` : '';
+    el.style.backgroundColor = `rgba(20,20,20,${(0.45 * (1 - Math.min(1, p.dy / Math.max(1, sheet.offsetHeight)))).toFixed(3)})`;
+  }, { passive: false });
+  const end = (e) => {
+    const g = p;
+    p = null;
+    if (!g || g.mode !== 'pull') return;
+    const h = sheet.offsetHeight, now = performance.now(), last = g.pts.filter(([t]) => now - t < 120);
+    const v = last.length > 1 ? (last[last.length - 1][1] - last[0][1]) / Math.max(1, last[last.length - 1][0] - last[0][0]) : 0;
+    const shut = e.type === 'touchend' && (g.dy > h * 0.25 || (v > 0.5 && g.dy > 40));
+    const ms = shut ? Math.round(Math.min(260, Math.max(130, v > 0.3 ? (h - g.dy) / v : 220))) : 220;
+    sheet.style.transition = `transform ${ms}ms cubic-bezier(.22,.75,.3,1)`;
+    el.style.transition = `background-color ${ms}ms`;
+    if (shut) {
+      sheet.style.transform = `translate3d(0,${h}px,0)`;
+      el.style.backgroundColor = 'rgba(20,20,20,0)';
+      setTimeout(() => { if (layers[layers.length - 1] === L) closeLayer(); }, ms);
+    } else {
+      sheet.style.transform = '';
+      el.style.backgroundColor = '';
+    }
+  };
+  el.addEventListener('touchend', end, { passive: true });
+  el.addEventListener('touchcancel', end, { passive: true });
 }
 function closeLayer() {
   return new Promise((res) => { if (!layers.length) return res(); popWaiters.push(res); history.back(); });
@@ -1083,17 +1138,17 @@ function openItem(id, ids) {
   bindTilt(L.sheet);
   const touch = () => { it.updatedAt = Date.now(); saveState(); };
   let sliding = false, redraw = false;
-  const draw = () => {
-    if (sliding) { redraw = true; return; } // durante lo sfogliare si ridisegna alla fine, per non far saltare la carta
-    if (!state.items.includes(it)) return;
+  const details = new Map(); // i dettagli già scaricati, anche delle carte vicine
+  const itemAt = (k) => (k >= 0 && k < nav.length ? state.items.find((x) => x.id === nav[k]) : null);
+  const neighbor = (d) => itemAt(nav.indexOf(it.id) + d);
+  // Il contenuto della scheda per una carta: quella aperta e, ai lati, la prima e la dopo (per sfogliare).
+  const bodyHtml = (it, detail, notesOpen) => {
     const unit = unitValue(it);
     const s = setInfo(it.setId);
     const avail = detail && detail.variants;
     const vKeys = Object.keys(VARIANTS).filter((k) => !avail || avail[k] || it.variant === k);
     const isJa = it.lang === 'ja';
-    const pos = nav.indexOf(it.id);
-    L.sheet.innerHTML = `${sheetHead(it.name, 'card').replace('</h2>', `</h2>${pos >= 0 && nav.length > 1 ? `<span class="nav-pos">${pos + 1} di ${numFmt.format(nav.length)}</span>` : ''}`)}
-      <div class="swipe-body">
+    return `
       <div class="big-card">
         <div class="tilt">${imgTag(it.img, 'cimg', 'high', it.name)}<i class="glare" aria-hidden="true"></i></div>
         <div class="big-info">
@@ -1119,24 +1174,59 @@ function openItem(id, ids) {
       ${it.notes || notesOpen ? `<div class="field"><label for="i-notes">Note</label><textarea id="i-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>` : '<button class="btn ghost small more-btn" data-act="notes">+ Note</button>'}
       <div class="sheet-actions">${it.list
         ? '<button class="btn primary" data-act="got">L\'ho preso</button><button class="btn danger" data-act="del">Togli dai desideri</button>'
-        : '<button class="btn danger" data-act="del">Elimina</button><button class="btn primary" data-close>Fatto</button>'}</div>
-      </div>`;
-    bindPlaceSelect(L.sheet.querySelector('#i-place'), (v) => { it.place = v; touch(); draw(); });
+        : '<button class="btn danger" data-act="del">Elimina</button><button class="btn primary" data-close>Fatto</button>'}</div>`;
+  };
+  const sideHtml = (o) => bodyHtml(o, details.get(o.card) || null, false).replace(/loading="lazy"/g, 'loading="eager"');
+  // Ridisegnando, le immagini già caricate si tengono: niente lampo dello sfondo «in caricamento».
+  const keepImgs = (fn) => {
+    const old = new Map();
+    L.sheet.querySelectorAll('img').forEach((im) => { if (im.complete && im.naturalWidth && !old.has(im.src)) old.set(im.src, im); });
+    fn();
+    L.sheet.querySelectorAll('img').forEach((im) => {
+      const o = old.get(im.src);
+      if (!o || o === im) return;
+      old.delete(im.src);
+      o.className = im.className + ' ld';
+      o.alt = im.alt;
+      im.replaceWith(o);
+    });
+  };
+  const draw = () => {
+    if (sliding) { redraw = true; return; } // durante lo sfogliare si ridisegna alla fine, per non far saltare la carta
+    if (!state.items.includes(it)) return;
+    const pos = nav.indexOf(it.id);
+    const side = (d) => { const o = pos >= 0 ? itemAt(pos + d) : null; return o ? `<div class="swipe-body side ${d < 0 ? 'prev' : 'next'}" aria-hidden="true" inert>${sideHtml(o)}</div>` : ''; };
+    keepImgs(() => {
+      L.sheet.innerHTML = `${sheetHead(it.name, 'card').replace('</h2>', `</h2>${pos >= 0 && nav.length > 1 ? `<span class="nav-pos">${pos + 1} di ${numFmt.format(nav.length)}</span>` : ''}`)}
+      <div class="swipe-strip"><div class="swipe-body cur">${bodyHtml(it, detail, notesOpen)}</div>${side(-1)}${side(1)}</div>`;
+    });
+    bindPlaceSelect(L.sheet.querySelector('.cur #i-place'), (v) => { it.place = v; touch(); draw(); });
     preloadNear();
   };
   // Le immagini grandi della carta prima e di quella dopo, scaricate in anticipo: sfogliando non c'è il vuoto.
   const preloadNear = () => {
     const k = nav.indexOf(it.id);
     if (k < 0) return;
-    for (const j of [k - 1, k + 1]) {
-      const o = j >= 0 && j < nav.length ? state.items.find((x) => x.id === nav[j]) : null;
-      if (o && o.img) new Image().src = imgSrc(o.img, 'high');
+    for (const d of [-1, 1]) {
+      const o = itemAt(k + d);
+      if (!o) continue;
+      if (o.img) new Image().src = imgSrc(o.img, 'high');
+      // Anche i dettagli (le varianti), perché la carta di lato sia uguale a quella che arriva.
+      if (!details.has(o.card)) {
+        details.set(o.card, null);
+        cardDetail(o.lang, o.card).then((dd) => {
+          if (!dd) return;
+          details.set(o.card, dd);
+          const el = !sliding && L.sheet.querySelector(`.swipe-body.side.${d < 0 ? 'prev' : 'next'}`);
+          if (el && neighbor(d) === o) keepImgs(() => { el.innerHTML = sideHtml(o); });
+        }).catch(() => {});
+      }
     }
   };
   L.refresh = draw;
   const load = () => {
     const cur = it;
-    cardDetail(cur.lang, cur.card).then((d) => { if (d && it === cur) { detail = d; draw(); } }).catch(() => {});
+    cardDetail(cur.lang, cur.card).then((d) => { if (d) details.set(cur.card, d); if (d && it === cur && detail !== d) { detail = d; draw(); } }).catch(() => {});
     // I prezzi salvati prima della v44 non hanno il codice Cardmarket né il «Da»: si chiedono subito.
     const pc = prices[cur.card];
     if (pc && pc.l === undefined && navigator.onLine) {
@@ -1145,40 +1235,37 @@ function openItem(id, ids) {
   };
   draw();
   load();
-  // Sfogliare: se il dito parte in orizzontale il contenuto della scheda lo segue (la riga in alto resta ferma) e la carta non si inclina;
-  // se parte in verticale o in tondo resta l'inclinazione. Lasciando oltre un terzo della larghezza, o con un colpo veloce,
-  // la carta esce di lato ed entra la successiva; altrimenti torna al suo posto. Prima e ultima fanno l'elastico.
-  // Mentre si scrive in un campo non si sfoglia.
-  const neighbor = (d) => { const k = nav.indexOf(it.id) + d; return k >= 0 && k < nav.length ? state.items.find((x) => x.id === nav[k]) : null; };
-  const body = () => L.sheet.querySelector('.swipe-body');
-  const slide = (el, x, ms) => new Promise((res) => {
-    el.style.transition = ms ? `transform ${ms}ms cubic-bezier(.2,.7,.3,1)` : 'none';
-    el.style.transform = x ? `translateX(${x}px)` : '';
+  // Sfogliare, come la galleria foto: la carta prima e quella dopo stanno pronte ai lati della striscia. Se il dito parte
+  // in orizzontale la striscia lo segue (la riga in alto resta ferma) e la carta non si inclina; in verticale o in tondo
+  // resta l'inclinazione. Lasciando oltre un terzo, o con un colpo veloce, la striscia scivola in un solo movimento,
+  // alla velocità del dito; altrimenti torna. Prima e ultima fanno l'elastico. Mentre si scrive in un campo non si sfoglia.
+  const GAP = 16;
+  const strip = () => L.sheet.querySelector('.swipe-strip');
+  const span = () => { const st = strip(); return (st ? st.clientWidth : L.sheet.clientWidth) + GAP; };
+  const move = (x, ms) => new Promise((res) => {
+    const st = strip();
+    if (!st) return res();
+    st.style.transition = ms ? `transform ${ms}ms cubic-bezier(.22,.75,.3,1)` : 'none';
+    st.style.transform = x ? `translate3d(${x}px,0,0)` : '';
     if (!ms) return res();
     let done = false;
     const fin = () => { if (!done) { done = true; res(); } };
-    el.addEventListener('transitionend', fin, { once: true });
-    setTimeout(fin, ms + 60);
+    st.addEventListener('transitionend', fin, { once: true });
+    setTimeout(fin, ms + 80);
   });
   const finish = () => { sliding = false; if (redraw) { redraw = false; draw(); } };
-  const go = async (d, from) => {
-    const next = neighbor(d), el = body();
-    if (!el) return;
-    if (!next) { await slide(el, 0, 220); return finish(); }
-    const w = L.sheet.clientWidth;
-    if (!stillMotion()) await slide(el, -d * w, Math.max(110, 220 * (1 - Math.abs(from || 0) / w)));
-    it = next; detail = null; notesOpen = false; redraw = false;
+  const go = async (d, from, v) => {
+    const next = neighbor(d);
+    if (!next) { await move(0, 220); return finish(); }
+    if (!stillMotion()) {
+      const dist = span(), rest = dist - Math.abs(from || 0);
+      await move(-d * dist, Math.round(Math.min(320, Math.max(140, v > 0.25 ? rest / v : 300))));
+    }
+    // La carta arrivata è già al suo posto: si ridisegna la striscia intorno a lei, senza scatti.
+    it = next; detail = details.get(next.card) || null; notesOpen = false; redraw = false;
     sliding = false;
     L.sheet.scrollTop = 0;
     draw();
-    sliding = true;
-    const nb = body();
-    if (nb && !stillMotion()) {
-      await slide(nb, d * w, 0);
-      void nb.offsetWidth;
-      await slide(nb, 0, 230);
-    }
-    finish();
     load();
   };
   if (nav.length > 1 && nav.includes(it.id)) {
@@ -1186,7 +1273,7 @@ function openItem(id, ids) {
     let sw = null;
     const typing = () => { const a = document.activeElement; return a && L.sheet.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
     L.sheet.addEventListener('touchstart', (e) => {
-      sw = e.touches.length === 1 && !typing() && !sliding ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), mode: '', dx: 0 } : null;
+      sw = e.touches.length === 1 && !typing() && !sliding ? { x: e.touches[0].clientX, y: e.touches[0].clientY, mode: '', dx: 0, pts: [] } : null;
     }, { passive: true });
     L.sheet.addEventListener('touchmove', (e) => {
       if (!sw) return;
@@ -1199,8 +1286,10 @@ function openItem(id, ids) {
       if (sw.mode !== 'h') return;
       e.preventDefault();
       sw.dx = neighbor(dx < 0 ? 1 : -1) ? dx : dx * 0.25;
-      const el = body();
-      if (el) { el.style.transition = 'none'; el.style.transform = `translateX(${sw.dx}px)`; }
+      sw.pts.push([performance.now(), dx]);
+      if (sw.pts.length > 6) sw.pts.shift();
+      const st = strip();
+      if (st) { st.style.transition = 'none'; st.style.transform = `translate3d(${sw.dx}px,0,0)`; }
     }, { passive: false });
     const end = (e) => {
       if (!sw) return;
@@ -1208,10 +1297,13 @@ function openItem(id, ids) {
       sw = null;
       if (g.mode !== 'h') return;
       L.sheet.classList.remove('swiping');
-      const w = L.sheet.clientWidth, dt = Date.now() - g.t, d = g.dx < 0 ? 1 : -1;
-      const far = Math.abs(g.dx) > w / 3 || (Math.abs(g.dx) > 50 && dt < 280);
-      if (e.type === 'touchend' && far && neighbor(d)) go(d, g.dx);
-      else { const el = body(); (el ? slide(el, 0, 220) : Promise.resolve()).then(finish); }
+      // Velocità del dito negli ultimi istanti (punti al millisecondo).
+      const now = performance.now(), last = g.pts.filter(([t]) => now - t < 120);
+      const v = last.length > 1 ? (last[last.length - 1][1] - last[0][1]) / Math.max(1, last[last.length - 1][0] - last[0][0]) : 0;
+      const d = g.dx < 0 ? 1 : -1;
+      const far = Math.abs(g.dx) > span() / 3 || (Math.abs(v) > 0.45 && Math.abs(g.dx) > 30 && Math.sign(v) === Math.sign(g.dx));
+      if (e.type === 'touchend' && far && neighbor(d)) go(d, g.dx, Math.abs(v));
+      else move(0, 220).then(finish);
     };
     L.sheet.addEventListener('touchend', end, { passive: true });
     L.sheet.addEventListener('touchcancel', end, { passive: true });
