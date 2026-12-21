@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PokeME">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.webmanifest?v=37">
-<link rel="icon" href="icons/icon.svg?v=37" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon-180.png?v=37">
+<link rel="manifest" href="manifest.webmanifest?v=38">
+<link rel="icon" href="icons/icon.svg?v=38" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=38">
 <link rel="preconnect" href="https://api.tcgdex.net">
 <link rel="preconnect" href="https://assets.tcgdex.net">
-<link rel="stylesheet" href="style.css?v=37">
+<link rel="stylesheet" href="style.css?v=38">
 </head>
 <body>
 <div class="save-warning" id="save-warning" role="alert" hidden>Le ultime modifiche non sono salvate sul telefono. Scarica un backup da Altro.</div>
@@ -35,15 +35,14 @@
   <!-- ============ COLLEZIONE ============ -->
   <section class="screen" id="screen-collection">
     <div class="seg col-tabs"><button data-t="collection">Collezione</button><button data-t="wish">Desideri</button><button data-t="trade">Scambi</button></div>
-    <div class="seg small-seg" id="col-kind"><button data-k="cards">Carte</button><button data-k="sealed">Sigillati</button></div>
     <div class="totals" id="totals"></div>
+    <div class="seg small-seg" id="col-kind"><button data-k="cards">Carte</button><button data-k="sealed">Sigillati</button></div>
     <div class="searchbar">
       <input id="col-q" type="search" placeholder="Cerca nella collezione" autocomplete="off" aria-label="Cerca nella collezione">
       <button class="btn ghost" id="col-view" aria-label="Cambia vista: griglia o elenco">Elenco</button>
       <button class="btn ghost" id="col-filters" aria-label="Filtri e ordine">Filtri<span class="badge" id="col-filters-n" hidden></span></button>
     </div>
     <div class="chips-active" id="col-active"></div>
-    <div id="col-recent"></div>
     <div class="grid" id="col-grid"></div>
     <div class="empty" id="col-empty" hidden></div>
     <div id="col-more"></div>
@@ -179,10 +178,10 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="vendor/supabase.min.js?v=37"></script>
-<script src="pokedex.js?v=37"></script>
-<script src="ja-names.js?v=37"></script>
-<script src="app.js?v=37"></script>
-<script src="cloud.js?v=37"></script>
+<script src="vendor/supabase.min.js?v=38"></script>
+<script src="pokedex.js?v=38"></script>
+<script src="ja-names.js?v=38"></script>
+<script src="app.js?v=38"></script>
+<script src="cloud.js?v=38"></script>
 </body>
 </html>

@@ -629,3 +629,14 @@ h2 .qhelp { margin-left: 6px; position: relative; top: -2px; }
 .help-body ul { margin: 0; padding-left: 18px; }
 .help-body li { margin-bottom: 8px; }
 .help-body p { margin: 0 0 8px; }
+
+/* ===== v38 ===== */
+/* Riepilogo della collezione su una riga: il valore (3/5) e carte con espansioni (2/5) */
+#totals { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: stretch; }
+#totals .tot.main { grid-column: auto; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 2px; padding: 10px 12px; }
+#totals .tot.main b { font-size: 1.6rem; }
+#totals .tot.main span { text-align: left; }
+#totals .tot u { text-decoration: none; color: var(--red); font-weight: 700; font-size: 0.78rem; margin-top: 4px; }
+#totals #tot-sets { display: flex; flex-direction: column; justify-content: space-between; gap: 2px; }
+#totals #tot-sets .tn { font-size: 0.85rem; color: var(--muted); }
+#totals #tot-sets .tn b { display: inline; color: var(--ink); font-size: 1.15rem; }

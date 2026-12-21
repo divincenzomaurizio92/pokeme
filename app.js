@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 37;
+const APP_VERSION = 38;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -629,6 +629,7 @@ const HELP = {
     <li><b>«Manda l'elenco degli scambi»</b> prepara un messaggio con nome, numero, condizione e valore, da mandare su WhatsApp o Telegram.</li></ul>`],
   dex: ['Pokédex', `<ul>
     <li>Tutti i 1025 Pokémon in ordine. Quelli in grigio non li avete ancora.</li>
+    <li>Toccate una generazione (1ª Kanto, 2ª Johto…): i numeri in alto dicono quanto è completa quella.</li>
     <li>Toccate un Pokémon per scegliere la carta che lo rappresenta: è quella che va nel raccoglitore. Sotto ci sono le altre versioni che avete.</li>
     <li>Il raccoglitore in cui sta ogni numero si imposta in Altro → Raccoglitori del Pokédex.</li></ul>`],
   sets: ['Espansioni', `<ul>
@@ -806,10 +807,8 @@ function renderTotals() {
       ? `carte ${money(value)} · sigillati ${money(sealedV)}`
       : priced < own.length ? `valore (${numFmt.format(priced)} su ${numFmt.format(own.length)} schede)` : 'valore Cardmarket';
     $('totals').innerHTML = own.length || sealedN ? `
-      <button class="tot main link" id="tot-val"><b>${money(total)}</b><span>${label}<br><u>Andamento ›</u></span></button>
-      <div class="tot"><b>${numFmt.format(cards)}</b><span>carte</span></div>
-      <button class="tot link" id="tot-sets"><b>${numFmt.format(sets)} ›</b><span>espansioni</span></button>
-      ${dexLine()}` : '';
+      <button class="tot main link" id="tot-val"><b>${money(total)}</b><span>${label}</span><u>Andamento ›</u></button>
+      <button class="tot link" id="tot-sets"><span class="tn"><b>${numFmt.format(cards)}</b> ${cards === 1 ? 'carta' : 'carte'}</span><span class="tn"><b>${numFmt.format(sets)}</b> ${sets === 1 ? 'espansione' : 'espansioni'}</span><u>Espansioni ›</u></button>` : '';
   }
 }
 
@@ -864,12 +863,6 @@ function rowHtml(it) {
     <span class="t"><b>${esc(it.name)}</b><span>${esc(setNameOf(it))} · ${esc(it.n)}${flags ? ' · ' + esc(flags) : ''}</span></span>
     <span class="r">${(it.qty || 1) > 1 && !it.list ? `<b>×${it.qty}</b>` : ''}<span>${v != null ? money(v) : ''}</span></span></button>`;
 }
-/* Ultime carte entrate, in cima alla collezione quando non si cerca niente. */
-function recentHtml() {
-  const list = owned().slice().sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)).slice(0, 12);
-  if (list.length < 3) return '';
-  return `<div class="recent"><p class="hint"><b>Ultime entrate</b></p><div class="recent-row">${list.map((it) => `<button class="rc" data-item="${esc(it.id)}">${imgTag(it.img, 'cimg', 'low', it.name)}</button>`).join('')}</div></div>`;
-}
 let colObserver = null;
 function renderCollection() {
   document.querySelectorAll('#col-kind button').forEach((b) => b.classList.toggle('on', b.dataset.k === colKind));
@@ -884,7 +877,6 @@ function renderCollection() {
   $('col-view').textContent = asList ? 'Griglia' : 'Elenco';
   $('col-grid').innerHTML = shown.map((it) => (asList ? rowHtml(it) : tileHtml(it))).join('');
   const filtered = !!$('col-q').value.trim() || ['lang', 'set', 'category', 'rarity', 'place', 'dupes', 'trade'].some((k) => colF[k]);
-  $('col-recent').innerHTML = !filtered ? recentHtml() : '';
   const empty = $('col-empty');
   const q = $('col-q').value.trim();
   if (!total) {
@@ -2695,7 +2687,6 @@ function renderSealedList() {
   const list = sealedList();
   $('col-grid').classList.remove('list');
   $('col-view').hidden = true;
-  $('col-recent').innerHTML = '';
   $('col-grid').innerHTML = list.map(sealedTileHtml).join('');
   $('col-more').innerHTML = '';
   if (colObserver) colObserver.disconnect();
@@ -3442,17 +3433,14 @@ function bindShops() {
 const DEX_TOTAL = DEX_NAMES.length;
 const dexName = (n) => DEX_NAMES[n - 1] || '';
 const dexPad = (n) => '#' + String(n).padStart(4, '0');
+const DEX_REGIONS = ['Kanto', 'Johto', 'Hoenn', 'Sinnoh', 'Unima', 'Kalos', 'Alola', 'Galar', 'Paldea'];
+/* Primo e ultimo numero di una generazione (g = 0: tutto il Pokédex). */
+function dexRange(g) {
+  if (!g) return [1, DEX_TOTAL];
+  return [DEX_GEN_START[g - 1], Math.min(DEX_TOTAL, (DEX_GEN_START[g] || DEX_TOTAL + 1) - 1)];
+}
 function dexGen(n) { let g = 0; for (let i = 0; i < DEX_GEN_START.length; i++) if (n >= DEX_GEN_START[i]) g = i + 1; return g; }
 /* Carte possedute per numero di Pokédex. */
-/* Riga del Pokédex in cima alla collezione: quanti Pokémon diversi ci sono su 1.025. */
-function dexLine() {
-  const taken = [...dexOwnedMap().keys()].filter((n) => n <= DEX_TOTAL).length;
-  // La barra si riempie con la percentuale del Pokédex; sotto, quanti ne mancano al prossimo traguardo (50, 100, 150…).
-  const from = Math.floor(taken / DEX_STEP) * DEX_STEP, next = Math.min(DEX_TOTAL, from + DEX_STEP);
-  const step = taken ? Math.max(1, (taken / DEX_TOTAL) * 100).toFixed(1) : 0;
-  const goal = taken >= DEX_TOTAL ? 'Pokédex completo!' : `ancora ${next - taken} per arrivare a ${numFmt.format(next)}`;
-  return `<button class="tot link dexline" id="tot-dex"><span class="row"><span>Pokédex</span><b>${numFmt.format(taken)} <small>su ${numFmt.format(DEX_TOTAL)}</small> ›</b></span><div class="bar"><i style="width:${step}%"></i></div><span class="goal">${goal}</span></button>`;
-}
 function dexOwnedMap() {
   const m = new Map();
   for (const it of owned()) {
@@ -3530,12 +3518,15 @@ function dexList() {
 }
 function renderDex() {
   const have = dexOwnedMap();
-  const taken = [...have.keys()].filter((n) => n <= DEX_TOTAL).length;
-  const pct = Math.floor((taken / DEX_TOTAL) * 100);
-  const fill = taken ? Math.max(1, (taken / DEX_TOTAL) * 100) : 0;
-  $('dex-totals').innerHTML = `<div class="tot main"><b>${numFmt.format(taken)} su ${numFmt.format(DEX_TOTAL)}</b><span>Pokémon catturati</span><div class="bar"><i style="width:${fill.toFixed(1)}%"></i></div></div>
+  // I numeri in alto seguono la generazione scelta (1ª = 1–151, 2ª = 152–251…).
+  const [lo, hi] = dexRange(dexF.gen), all = hi - lo + 1;
+  const taken = [...have.keys()].filter((n) => n >= lo && n <= hi).length;
+  const pct = Math.floor((taken / all) * 100);
+  const fill = taken ? Math.max(1, (taken / all) * 100) : 0;
+  const where = dexF.gen ? ` · ${dexF.gen}ª gen., ${DEX_REGIONS[dexF.gen - 1] || ''}` : '';
+  $('dex-totals').innerHTML = `<div class="tot main"><b>${numFmt.format(taken)} su ${numFmt.format(all)}</b><span>Pokémon catturati${esc(where)}</span><div class="bar"><i style="width:${fill.toFixed(1)}%"></i></div></div>
     <div class="tot"><b>${pct}%</b><span>completo</span></div>
-    <div class="tot"><b>${numFmt.format(DEX_TOTAL - taken)}</b><span>mancanti</span></div>`;
+    <div class="tot"><b>${numFmt.format(all - taken)}</b><span>mancanti</span></div>`;
   document.querySelectorAll('#dex-mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === dexF.mode));
   document.querySelectorAll('#dex-gen button').forEach((b) => b.classList.toggle('on', Number(b.dataset.g) === dexF.gen));
   const { out } = dexList();
@@ -3618,7 +3609,7 @@ function openDex(n) {
 function bindDex() {
   $('dex-q').addEventListener('input', debounce(() => { dexLimit = 150; renderDex(); }, 150));
   $('dex-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-m]'); if (b) { dexF.mode = b.dataset.m; dexLimit = 150; renderDex(); } });
-  $('dex-gen').innerHTML = ['Tutte', ...DEX_GEN_START.map((_, i) => `${i + 1}ª gen.`)].map((l, i) => `<button class="chip" data-g="${i}">${l}</button>`).join('');
+  $('dex-gen').innerHTML = ['Tutte', ...DEX_GEN_START.map((_, i) => `${i + 1}ª ${DEX_REGIONS[i] || 'gen.'}`)].map((l, i) => `<button class="chip" data-g="${i}">${l}</button>`).join('');
   $('dex-gen').addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (b) { dexF.gen = Number(b.dataset.g); dexLimit = 150; renderDex(); window.scrollTo(0, 0); } });
   $('dex-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-dex]'); if (t) openDex(Number(t.dataset.dex)); });
 }
@@ -4041,13 +4032,12 @@ function bind() {
   });
   $('col-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
   $('install-box').addEventListener('click', installAction);
-  $('col-recent').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
   $('col-view').addEventListener('click', () => { colView = colView === 'list' ? 'grid' : 'list'; setPref('colView', colView); colLimit = 120; renderCollection(); });
   $('col-kind').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b && b.dataset.k !== colKind) { colKind = b.dataset.k; setPref('colKind', colKind); colLimit = 120; renderCurrent(); } });
   bindSealedAdd();
   bindBulk();
   bindShops();
-  $('totals').addEventListener('click', (e) => { if (e.target.closest('#tot-sets')) showScreen('sets'); else if (e.target.closest('#tot-dex')) showScreen('dex'); else if (e.target.closest('#tot-val')) openValueHistory(); });
+  $('totals').addEventListener('click', (e) => { if (e.target.closest('#tot-sets')) showScreen('sets'); else if (e.target.closest('#tot-val')) openValueHistory(); });
   $('sets-back').onclick = () => showScreen('collection');
   bindPhoto();
   $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item); });
