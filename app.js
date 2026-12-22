@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 47;
+const APP_VERSION = 48;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -612,6 +612,16 @@ async function enrichMissing() {
   setTimeout(renderCurrent, 0);
 }
 /* Due schede diventate uguali dopo una modifica si uniscono in una sola. */
+/* Scambi: le carte segnate a mano «Da scambiare» (tutte le copie) e, da sole, i doppioni (2 copie identiche o più):
+   di questi vanno negli Scambi solo le copie in più, una resta sempre a voi. Spegnendo «Da scambiare» su un doppione
+   (noTrade) esce dagli Scambi e ci resta fuori anche aggiungendo altre copie. */
+function tradeQty(it) {
+  if (it.list || isSealed(it)) return 0;
+  const q = it.qty || 1;
+  if (it.trade) return q;
+  return q >= 2 && !it.noTrade ? q - 1 : 0;
+}
+const isTrade = (it) => tradeQty(it) > 0;
 function mergeDupes() {
   const seen = new Map();
   let changed = false;
@@ -624,6 +634,7 @@ function mergeDupes() {
     if (first.paid == null && it.paid != null) first.paid = it.paid;
     if (it.notes && !first.notes.includes(it.notes)) first.notes = (first.notes ? first.notes + '\n' : '') + it.notes;
     first.trade = first.trade || it.trade;
+    first.noTrade = first.noTrade || it.noTrade;
     if (it.show && !first.show) first.show = it.show;
     if (it.rep && (!first.rep || (it.repAt || 0) > (first.repAt || 0))) { first.rep = true; first.repAt = it.repAt; }
     if (first.dex === undefined && it.dex !== undefined) first.dex = it.dex;
@@ -740,7 +751,8 @@ const HELP = {
     <li>Il prezzo dipende dalla <b>condizione</b> scelta nel desiderio: con MT, NM o EX conta la tendenza; con GD o peggio conta l'offerta più bassa («da»), che spesso è una copia rovinata.</li>
     <li>«L'ho preso» la sposta nella collezione.</li></ul>`],
   trade: ['Scambi', `<ul>
-    <li>Nella scheda di una carta attivate <b>«Da scambiare»</b>. I doppioni li trovate in Collezione → Filtri.</li>
+    <li>I <b>doppioni</b> (2 copie uguali o più) ci sono da soli: si scambiano le copie in più, una resta a voi. Per tenerli tutti, spegnete «Da scambiare» nella scheda della carta.</li>
+    <li>Per un'altra carta attivate <b>«Da scambiare»</b> nella sua scheda: si scambiano tutte le sue copie.</li>
     <li><b>«Manda l'elenco degli scambi»</b> prepara un messaggio con nome, numero, condizione e valore, da mandare su WhatsApp o Telegram.</li></ul>`],
   dex: ['Pokédex', `<ul>
     <li>Tutti i 1025 Pokémon in ordine. Quelli in grigio non li avete ancora.</li>
@@ -920,7 +932,6 @@ function renderTotals() {
   for (const it of sealed) sealedV += sealedValue(it) || 0;
   const total = value + sealedV;
   const sets = new Set(own.map((i) => i.setId)).size;
-  $('top-sub').textContent = cards || sealedN ? [cards ? `${numFmt.format(cards)} ${cards === 1 ? 'carta' : 'carte'}` : '', sealedN ? `${numFmt.format(sealedN)} ${sealedN === 1 ? 'sigillato' : 'sigillati'}` : '', money(total)].filter(Boolean).join(' · ') : 'Collezione di casa';
   if (screen === 'collection') {
     const label = sealedN
       ? `carte ${money(value)} · sigillati ${money(sealedV)}`
@@ -950,7 +961,7 @@ function colList() {
     if (colF.rarity && rarLabel(it.rarity) !== colF.rarity) return false;
     if (colF.place && (it.place || '-') !== colF.place) return false;
     if (colF.dupes && (it.qty || 1) < 2) return false;
-    if (colF.trade && !it.trade) return false;
+    if (colF.trade && !isTrade(it)) return false;
     return !words.length || colMatches(it, words, num);
   });
   const ord = (it) => { const s = setInfo(it.setId); return s ? s.order : -1; };
@@ -1170,7 +1181,7 @@ function openItem(id, ids) {
         ? `<div class="field"><label for="i-max">Prezzo massimo (€)</label><input id="i-max" type="text" inputmode="decimal" placeholder="Per esempio 15" value="${it.max != null ? esc(String(it.max).replace('.', ',')) : ''}"><p class="hint">${maxHint(it)}</p></div>`
         : `<div class="field"><label for="i-paid">Prezzo (a copia, €)</label><input id="i-paid" type="text" inputmode="decimal" placeholder="Facoltativo" value="${it.paid != null ? esc(String(it.paid).replace('.', ',')) : ''}"></div>`}
       ${it.list ? '' : (() => { const sl = showcase(); return `<div class="field"><label>Vetrina</label><div class="chips vt-pick">${sl.map((o, i) => `<button class="chip${it.show === i + 1 && o === it ? ' on' : ''}" data-show="${i + 1}" aria-label="Posizione ${i + 1} della vetrina${o && o !== it ? ', ora c\'è ' + esc(o.name) : ''}">${o && o !== it && o.img ? imgTag(o.img, 'vt-mini', 'low', '') : ''}${i + 1}</button>`).join('')}</div></div>`; })()}
-      ${it.list ? '' : `<div class="toggle-row"><span>Da scambiare</span><label class="switch"><input type="checkbox" id="i-trade"${it.trade ? ' checked' : ''}><i></i></label></div>`}
+      ${it.list ? '' : `<div class="toggle-row"><span>Da scambiare</span><label class="switch"><input type="checkbox" id="i-trade"${isTrade(it) ? ' checked' : ''}><i></i></label></div>`}
       ${it.notes || notesOpen ? `<div class="field"><label for="i-notes">Note</label><textarea id="i-notes" placeholder="Facoltative">${esc(it.notes || '')}</textarea></div>` : '<button class="btn ghost small more-btn" data-act="notes">+ Note</button>'}
       <div class="sheet-actions">${it.list
         ? '<button class="btn primary" data-act="got">L\'ho preso</button><button class="btn danger" data-act="del">Togli dai desideri</button>'
@@ -1335,7 +1346,12 @@ function openItem(id, ids) {
     }
   });
   L.sheet.addEventListener('change', (e) => {
-    if (e.target.id === 'i-trade') { it.trade = e.target.checked; touch(); }
+    if (e.target.id === 'i-trade') {
+      const dup = (it.qty || 1) >= 2;
+      if (e.target.checked) { it.noTrade = false; if (!dup) it.trade = true; }
+      else { it.trade = false; if (dup) it.noTrade = true; }
+      touch();
+    }
     if (e.target.id === 'i-paid' || e.target.id === 'i-max') {
       const raw = e.target.value.trim().replace(/[€\s]/g, '').replace(',', '.');
       const v = raw === '' ? null : Number(raw);
@@ -1839,13 +1855,15 @@ function renderWish() {
   document.querySelectorAll('.col-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === (screen === 'wish' ? wishTab : 'collection')));
   const list = wishTab === 'wish'
     ? state.items.filter((i) => i.list === 'wish').sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
-    : owned().filter((i) => i.trade).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+    : owned().filter(isTrade).sort((a, b) => a.name.localeCompare(b.name, 'it'));
   let value = 0;
-  for (const it of list) value += (isSealed(it) ? wishPrice(it) : itemValue(it)) || 0;
-  const wishN = list.reduce((s, i) => s + (wishTab === 'wish' ? 1 : i.qty || 1), 0);
+  for (const it of list) value += (isSealed(it) ? wishPrice(it) : wishTab === 'wish' ? itemValue(it) : (unitValue(it) || 0) * tradeQty(it)) || 0;
+  const wishN = list.reduce((s, i) => s + (wishTab === 'wish' ? 1 : tradeQty(i)), 0);
   $('wish-totals').innerHTML = list.length ? `<div class="tot main"><b>${money(value)}</b><span>${wishTab === 'wish' ? 'per prendere tutto' : 'valore'}</span></div><div class="tot"><b>${numFmt.format(wishN)}</b><span>${wishTab === 'wish' ? (wishN === 1 ? 'desiderio' : 'desideri') : wishN === 1 ? 'carta' : 'carte'}</span></div>` : '';
   $('trade-share').hidden = !(wishTab === 'trade' && list.length);
-  $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : tileHtml(it, wishTab === 'wish' ? wishMark(it) : ''))).join('');
+  // Negli Scambi, per i doppioni, quante copie si danno (una resta a voi).
+  const tradeCap = (it) => { const t = tradeQty(it); return t !== (it.qty || 1) ? `<span>${t === 1 ? 'Una' : numFmt.format(t)} da scambiare</span>` : ''; };
+  $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : tileHtml(it, wishTab === 'wish' ? wishMark(it) : tradeCap(it)))).join('');
   const empty = $('wish-empty');
   empty.hidden = list.length > 0;
   empty.innerHTML = wishTab === 'wish'
@@ -1855,15 +1873,15 @@ function renderWish() {
 
 /* Scambi: un messaggio con l'elenco delle carte da scambiare, da incollare su WhatsApp o Telegram. */
 function tradeText() {
-  const list = owned().filter((i) => i.trade && !isSealed(i)).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  const list = owned().filter(isTrade).sort((a, b) => a.name.localeCompare(b.name, 'it'));
   let tot = 0;
   const rows = list.map((it) => {
-    const s = setInfo(it.setId), v = itemValue(it);
-    if (v != null) tot += v;
-    const extra = [it.cond, it.lang !== 'it' ? LANGS[it.lang] : '', it.variant !== 'normal' ? VARIANTS[it.variant] || '' : '', (it.qty || 1) > 1 ? '×' + it.qty : ''].filter(Boolean).join(' · ');
-    return `• ${it.name} — ${setNameOf(it)} ${it.n}${s && s.official ? '/' + s.official : ''} · ${extra}${v != null ? ' · ' + money(unitValue(it)) : ''}`;
+    const s = setInfo(it.setId), u = unitValue(it), t = tradeQty(it);
+    if (u != null) tot += u * t;
+    const extra = [it.cond, it.lang !== 'it' ? LANGS[it.lang] : '', it.variant !== 'normal' ? VARIANTS[it.variant] || '' : '', t > 1 ? '×' + t : ''].filter(Boolean).join(' · ');
+    return `• ${it.name} — ${setNameOf(it)} ${it.n}${s && s.official ? '/' + s.official : ''} · ${extra}${u != null ? ' · ' + money(u) : ''}`;
   });
-  const n = list.reduce((s, i) => s + (i.qty || 1), 0);
+  const n = list.reduce((s, i) => s + tradeQty(i), 0);
   return `Carte da scambiare (${n}):\n\n${rows.join('\n')}\n\nValore Cardmarket in tutto: ${money(tot)}`;
 }
 async function shareTrade() {
@@ -4058,7 +4076,7 @@ function backupCsv() {
     ? ['Sigillato · ' + (SEALED_LABEL[it.type] || ''), it.name, it.setId ? setNameOf(it) : '', '', LANGS[it.lang], '', '', it.qty || 1, it.place, '',
       num(it.paid), num(sealedUnit(it)), it.list ? '' : num(sealedValue(it)), it.list === 'wish' ? 'Desideri' : 'Collezione', '', it.shop, dateIt(it.date), it.notes]
     : ['Carta', it.name, setNameOf(it), it.n, LANGS[it.lang], VARIANTS[it.variant] || it.variant, it.cond, it.list ? '' : it.qty || 1, it.place, rarLabel(it.rarity),
-      num(it.paid), num(unitValue(it)), it.list ? '' : num(itemValue(it)), it.list === 'wish' ? 'Desideri' : 'Collezione', it.trade ? 'sì' : '', '', '', it.notes]));
+      num(it.paid), num(unitValue(it)), it.list ? '' : num(itemValue(it)), it.list === 'wish' ? 'Desideri' : 'Collezione', isTrade(it) ? 'sì' : '', '', '', it.notes]));
   download(`PokeME ${today()}.csv`, '\ufeff' + [head, ...rows].map((r) => r.map(cell).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
 async function restoreBackup(file) {
