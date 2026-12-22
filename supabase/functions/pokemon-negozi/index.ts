@@ -26,7 +26,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // ogni: ogni quanti giri da 30 minuti si legge (per negozi con pagine pesanti).
 // nuovo: in prova, letto solo con {"solo_lettura": true}, mai nei giri normali.
 // Toys Center e JapOn (21/12/2026): rifiutano le richieste dai server di DR HUB (403, protezione anti-robot), quindi non ci sono.
-type Shop = { id: string; nome: string; base: string; tipo: "shopify" | "woo" | "zaffiro" | "mediaworld"; coll?: string; lang?: string; cats?: string[]; ogni?: number; nuovo?: boolean };
+// Studio del 22/12/2026: Gamelife (ex GameStop Italia) blocca allo stesso modo; Mondadori Store ha solo 8 prodotti Pokémon, lasciato fuori.
+type Shop = { id: string; nome: string; base: string; tipo: "shopify" | "woo" | "zaffiro" | "mediaworld" | "feltrinelli"; coll?: string; lang?: string; cats?: string[]; ogni?: number; nuovo?: boolean };
 const SHOPS: Shop[] = [
   { id: "pandaroni", nome: "Pandaroni", base: "https://www.pandaroni.com", tipo: "shopify", lang: "it" },
   { id: "korekuta", nome: "Korekuta", base: "https://shop.korekutatcg.com", tipo: "shopify", coll: "pokemon", lang: "ja" },
@@ -37,6 +38,8 @@ const SHOPS: Shop[] = [
   // Zaffiro: solo le categorie dei sigillati italiani (la categoria Pokémon intera ha 490 pagine di carte singole).
   { id: "zaffiro", nome: "Zaffiro Games", base: "https://www.zaffirogames.it", tipo: "zaffiro", lang: "it", cats: ["27490273", "27490274", "27490280", "33410765"] },
   { id: "mediaworld", nome: "MediaWorld", base: "https://www.mediaworld.it", tipo: "mediaworld", lang: "it" },
+  // Feltrinelli: 9 pagine HTML pesanti, quindi una volta l'ora.
+  { id: "feltrinelli", nome: "Feltrinelli", base: "https://www.lafeltrinelli.it", tipo: "feltrinelli", lang: "it", ogni: 2 },
 ];
 
 type P = { shop: string; pid: string; title: string; url: string; image: string | null; price: number | null; available: boolean; lang: string; kind: string; preorder: boolean };
@@ -192,7 +195,35 @@ async function readMediaWorld(s: Shop): Promise<P[]> {
   }
   return list;
 }
-const READERS: Record<Shop["tipo"], (s: Shop) => Promise<P[]>> = { shopify: readShopify, woo: readWoo, zaffiro: readZaffiro, mediaworld: readMediaWorld };
+// Feltrinelli: categoria «Card Games e collezionabili → Pokémon», pagine da 25 (le regole del sito consentono «?page=»).
+// Una scheda per «cc-product-list-item»; l'id è l'EAN. I prodotti di altri venditori (marketplace, spesso a prezzi
+// gonfiati) hanno la nota legale del venditore («onclickLegalNotes(numero, 'TOY')») e si saltano.
+async function readFeltrinelli(s: Shop): Promise<P[]> {
+  const list: P[] = [];
+  const cat = `${s.base}/giochi-giocattoli/card-games-collezionabili/pokemon-c50060`;
+  for (let page = 1; page <= 15; page++) {
+    const r = await getText(page > 1 ? `${cat}?page=${page}` : cat);
+    if (r.status === 404 && page > 1) break;
+    if (r.status !== 200) throw new Error(`${s.id} ${r.status}`);
+    const blocks = r.text.split('class="cc-product-list-item').slice(1);
+    if (!blocks.length) { if (page === 1) throw new Error(`${s.id} elenco non trovato`); break; }
+    for (const b of blocks) {
+      if (/onclickLegalNotes\(\d+,\s*'\w+'\)/.test(b)) continue;
+      const href = b.match(/href="(\/[^"]+\/e\/(\d+))"[^>]*class="cc-title"/) || b.match(/href="(\/[^"]+\/e\/(\d+))"/);
+      const title = dec(b.match(/class="cc-title">([^<]+)</)?.[1] || "");
+      if (!href || !title) continue;
+      const avail = dec(b.match(/class="cc-available-text[^"]*">\s*<span[^>]*>([^<]+)</)?.[1] || "");
+      list.push({ shop: s.id, pid: href[2], title, url: s.base + href[1], image: b.match(/class="cc-img" src="([^"]+)"/)?.[1] || null,
+        price: euro(b.match(/class="cc-price">([^<]+)</)?.[1]), available: /immediata|disponibile in \d/i.test(avail),
+        // «Esp. 36» è l'espositore da 36 bustine, non «spagnolo».
+        lang: langOf(title.replace(/\besp\.\s*\d+/gi, " "), s.lang), kind: kindOf(title), preorder: isPreorder(`${title} ${avail}`) });
+    }
+    if (!new RegExp(`pokemon-c50060\\?page=${page + 1}\\b`).test(r.text)) break;
+    await sleep(1500);
+  }
+  return list;
+}
+const READERS: Record<Shop["tipo"], (s: Shop) => Promise<P[]>> = { shopify: readShopify, woo: readWoo, zaffiro: readZaffiro, mediaworld: readMediaWorld, feltrinelli: readFeltrinelli };
 
 // Ora di Roma: ora del giorno e data (AAAA-MM-GG).
 function rome(d = new Date()) {
