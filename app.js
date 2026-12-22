@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 48;
+const APP_VERSION = 49;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -974,12 +974,14 @@ function colList() {
 /* Carte «rare» (ex, V, illustrazioni, segrete, Classiche…): nella griglia hanno un riflesso olografico che passa ogni tanto. */
 const RARE_RX = /doppia|double|ultra|illustra|iper|hyper|segret|secret|ace spec|shiny|lucente|arcobaleno|rainbow|radiant|radios|amazing|vmax|vstar|holo v\b|holo ex|holo gx|lv\.?x|leggend|mega/i;
 const isRare = (it) => it.setId === CLASSIC_SET || RARE_RX.test(it.rarity || '');
-function tileHtml(it, extra) {
-  const v = itemValue(it);
+/* tq: negli Scambi le copie che si danno; il «×» mostra quelle e sotto c'è il prezzo di una copia. */
+function tileHtml(it, extra, tq) {
+  const v = tq ? unitValue(it) : itemValue(it);
+  const q = tq || (it.list ? 1 : it.qty || 1);
   const flags = [it.lang !== 'it' ? LANG_SHORT[it.lang] : '', it.variant === 'firstEdition' ? '1ª ed.' : it.variant !== 'normal' ? VARIANTS[it.variant] || '' : ''].filter(Boolean).join(' · ');
   return `<button class="tile" data-item="${esc(it.id)}">
     ${imgTag(it.img, 'img', 'low', it.name)}${it.img && isRare(it) ? '<i class="holo" aria-hidden="true"></i>' : ''}
-    ${(it.qty || 1) > 1 && !it.list ? `<span class="qty">×${it.qty}</span>` : ''}
+    ${q > 1 ? `<span class="qty">×${q}</span>` : ''}
     ${flags ? `<span class="flag">${esc(flags)}</span>` : ''}
     <div class="cap"><b>${esc(it.name)}</b><span>${esc(setNameOf(it))} · ${esc(it.n)}</span>${extra || `<span>${v != null ? money(v) : '&nbsp;'}</span>`}</div>
   </button>`;
@@ -1861,9 +1863,8 @@ function renderWish() {
   const wishN = list.reduce((s, i) => s + (wishTab === 'wish' ? 1 : tradeQty(i)), 0);
   $('wish-totals').innerHTML = list.length ? `<div class="tot main"><b>${money(value)}</b><span>${wishTab === 'wish' ? 'per prendere tutto' : 'valore'}</span></div><div class="tot"><b>${numFmt.format(wishN)}</b><span>${wishTab === 'wish' ? (wishN === 1 ? 'desiderio' : 'desideri') : wishN === 1 ? 'carta' : 'carte'}</span></div>` : '';
   $('trade-share').hidden = !(wishTab === 'trade' && list.length);
-  // Negli Scambi, per i doppioni, quante copie si danno (una resta a voi).
-  const tradeCap = (it) => { const t = tradeQty(it); return t !== (it.qty || 1) ? `<span>${t === 1 ? 'Una' : numFmt.format(t)} da scambiare</span>` : ''; };
-  $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : tileHtml(it, wishTab === 'wish' ? wishMark(it) : tradeCap(it)))).join('');
+  // Negli Scambi il «×» è il numero di copie che si danno (dei doppioni una resta a voi).
+  $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : wishTab === 'wish' ? tileHtml(it, wishMark(it)) : tileHtml(it, '', tradeQty(it)))).join('');
   const empty = $('wish-empty');
   empty.hidden = list.length > 0;
   empty.innerHTML = wishTab === 'wish'
