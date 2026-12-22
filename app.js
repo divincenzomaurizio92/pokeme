@@ -5,7 +5,7 @@
 
    Numero di versione: va aumentato a ogni modifica, qui, nei ?v= di index.html e
    manifest.webmanifest, in version.json e in VERSION di sw.js, così i telefoni scaricano i file nuovi. */
-const APP_VERSION = 49;
+const APP_VERSION = 50;
 
 const API = 'https://api.tcgdex.net/v2/';
 const DAY = 864e5;
@@ -749,11 +749,12 @@ const HELP = {
     <li><b>Sigillati</b>: in Negozi toccate un prodotto e scegliete «Avvisami».</li>
     <li>Nella scheda di una carta scrivete il <b>prezzo massimo</b>: quando il prezzo Cardmarket ci scende sotto arriva un messaggio su Telegram alle 8, al massimo uno a settimana.</li>
     <li>Il prezzo dipende dalla <b>condizione</b> scelta nel desiderio: con MT, NM o EX conta la tendenza; con GD o peggio conta l'offerta più bassa («da»), che spesso è una copia rovinata.</li>
-    <li>«L'ho preso» la sposta nella collezione.</li></ul>`],
+    <li>«L'ho preso» la sposta nella collezione.</li>
+    <li>Con la casella e <b>Filtri</b> in alto cercate, filtrate e ordinate i desideri.</li></ul>`],
   trade: ['Scambi', `<ul>
     <li>I <b>doppioni</b> (2 copie uguali o più) ci sono da soli: si scambiano le copie in più, una resta a voi. Per tenerli tutti, spegnete «Da scambiare» nella scheda della carta.</li>
     <li>Per un'altra carta attivate <b>«Da scambiare»</b> nella sua scheda: si scambiano tutte le sue copie.</li>
-    <li><b>«Manda l'elenco degli scambi»</b> prepara un messaggio con nome, numero, condizione e valore, da mandare su WhatsApp o Telegram.</li></ul>`],
+    <li><b>«Manda l'elenco degli scambi»</b> prepara un messaggio con nome, numero, condizione e valore, da mandare su WhatsApp o Telegram. Con la ricerca o i <b>Filtri</b> attivi, il messaggio contiene solo le carte filtrate.</li></ul>`],
   dex: ['Pokédex', `<ul>
     <li>Tutti i 1025 Pokémon in ordine. Quelli in grigio non li avete ancora.</li>
     <li>Toccate una generazione (1ª Kanto, 2ª Johto…): i numeri in alto dicono quanto è completa quella.</li>
@@ -1853,28 +1854,139 @@ function wishSealedTile(it) {
     <div class="cap"><b>${esc(it.name)}</b><span>${esc(SHOP_NAMES[w.shop] || it.shop || '')}${p ? ' · ' + (p.available ? money(Number(p.price)) : 'esaurito') : ''}</span><span>${alarm ? 'Avviso ' + esc(alarm) : '&nbsp;'}</span></div>
   </button>`;
 }
+/* Ricerca e filtri di Desideri e Scambi: separati tra loro e da quelli della Collezione. Il totale, lo sfogliare
+   e il messaggio degli scambi seguono la lista filtrata. */
+let wishF = { kind: '', lang: '', set: '', under: false, hasMax: false, sort: pref('wishSort', 'recent') };
+let tradeF = { lang: '', set: '', rarity: '', cond: '', category: '', src: '', sort: pref('tradeSort', 'name') };
+let wishQ = '', tradeQ = '';
+const WISH_SORTS = [['recent', 'Ultimi aggiunti'], ['price', 'Prezzo'], ['set', 'Espansione'], ['name', 'Nome']];
+const TRADE_SORTS = [['name', 'Nome'], ['value', 'Valore'], ['set', 'Espansione'], ['recent', 'Ultime aggiunte']];
+const wishMaxOf = (it) => (isSealed(it) ? (it.watch && it.watch.max) || 0 : it.max || 0);
+const wishNow = (it) => (isSealed(it) ? wishPrice(it) : wishCardPrice(it).v);
+const wishBase = () => (wishTab === 'wish' ? state.items.filter((i) => i.list === 'wish') : owned().filter(isTrade));
+function wishMatches(it, words, num) {
+  if (!isSealed(it)) return colMatches(it, words, num);
+  const hay = `${it.name} ${(it.watch && SHOP_NAMES[it.watch.shop]) || ''} ${it.notes || ''}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+function wishList() {
+  const isW = wishTab === 'wish', F = isW ? wishF : tradeF;
+  const q = (isW ? wishQ : tradeQ).trim().toLowerCase();
+  const words = q.split(/\s+/).filter(Boolean);
+  const num = /^[a-z]*\d+[a-z]?(\/\d+)?$/i.test(q) ? normNum(q) : '';
+  const list = wishBase().filter((it) => {
+    if (isW) {
+      if (F.kind === 'cards' && isSealed(it)) return false;
+      if (F.kind === 'sealed' && !isSealed(it)) return false;
+      if (F.hasMax && !wishMaxOf(it)) return false;
+      if (F.under) { const m = wishMaxOf(it), v = wishNow(it); if (!m || v == null || v > m) return false; }
+    } else {
+      if (F.rarity && rarLabel(it.rarity) !== F.rarity) return false;
+      if (F.cond && it.cond !== F.cond) return false;
+      if (F.category && catLabel(it.category) !== F.category) return false;
+      if (F.src === 'dupes' && it.trade) return false;
+      if (F.src === 'manual' && !it.trade) return false;
+    }
+    if (F.lang && (isSealed(it) || it.lang !== F.lang)) return false;
+    if (F.set && (isSealed(it) || it.setId !== F.set)) return false;
+    return !words.length || wishMatches(it, words, num);
+  });
+  const ord = (it) => { const s = setInfo(it.setId); return s ? s.order : -1; };
+  const name = (a, b) => a.name.localeCompare(b.name, 'it') || numSort(a.n || '', b.n || '');
+  if (F.sort === 'price') list.sort((a, b) => (wishNow(b) || 0) - (wishNow(a) || 0));
+  else if (F.sort === 'value') list.sort((a, b) => (unitValue(b) || 0) * tradeQty(b) - (unitValue(a) || 0) * tradeQty(a));
+  else if (F.sort === 'set') list.sort((a, b) => ord(b) - ord(a) || numSort(a.n || '', b.n || ''));
+  else if (F.sort === 'name') list.sort(name);
+  else list.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  return list;
+}
+function wishActive() {
+  const isW = wishTab === 'wish', F = isW ? wishF : tradeF, act = [];
+  if (isW && F.kind) act.push(['kind', F.kind === 'cards' ? 'Solo carte' : 'Solo sigillati']);
+  if (F.lang) act.push(['lang', LANGS[F.lang]]);
+  if (F.set) act.push(['set', (setInfo(F.set) || {}).name || F.set]);
+  if (isW && F.hasMax) act.push(['hasMax', 'Con prezzo massimo']);
+  if (isW && F.under) act.push(['under', 'Sotto il massimo']);
+  if (!isW && F.rarity) act.push(['rarity', F.rarity]);
+  if (!isW && F.cond) act.push(['cond', F.cond]);
+  if (!isW && F.category) act.push(['category', F.category]);
+  if (!isW && F.src) act.push(['src', F.src === 'dupes' ? 'Solo doppioni' : 'Solo segnate a mano']);
+  return act;
+}
 function renderWish() {
   document.querySelectorAll('.col-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === (screen === 'wish' ? wishTab : 'collection')));
-  const list = wishTab === 'wish'
-    ? state.items.filter((i) => i.list === 'wish').sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
-    : owned().filter(isTrade).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  const isW = wishTab === 'wish';
+  const base = wishBase(), list = wishList(), act = wishActive();
+  const q = isW ? wishQ : tradeQ;
+  const filtered = !!q.trim() || act.length > 0;
+  const qi = $('wish-q');
+  if (qi.value !== q) qi.value = q;
+  qi.placeholder = isW ? 'Cerca nei desideri' : 'Cerca negli scambi';
+  $('wish-search').hidden = !base.length;
+  $('wish-active').innerHTML = act.map(([k, l]) => `<button class="chip" data-wrm="${k}">${esc(l)} ×</button>`).join('');
+  $('wish-filters-n').hidden = !act.length;
+  $('wish-filters-n').textContent = act.length;
   let value = 0;
-  for (const it of list) value += (isSealed(it) ? wishPrice(it) : wishTab === 'wish' ? itemValue(it) : (unitValue(it) || 0) * tradeQty(it)) || 0;
-  const wishN = list.reduce((s, i) => s + (wishTab === 'wish' ? 1 : tradeQty(i)), 0);
-  $('wish-totals').innerHTML = list.length ? `<div class="tot main"><b>${money(value)}</b><span>${wishTab === 'wish' ? 'per prendere tutto' : 'valore'}</span></div><div class="tot"><b>${numFmt.format(wishN)}</b><span>${wishTab === 'wish' ? (wishN === 1 ? 'desiderio' : 'desideri') : wishN === 1 ? 'carta' : 'carte'}</span></div>` : '';
-  $('trade-share').hidden = !(wishTab === 'trade' && list.length);
+  for (const it of list) value += (isSealed(it) ? wishPrice(it) : isW ? itemValue(it) : (unitValue(it) || 0) * tradeQty(it)) || 0;
+  const wishN = list.reduce((s, i) => s + (isW ? 1 : tradeQty(i)), 0);
+  $('wish-totals').innerHTML = list.length ? `<div class="tot main"><b>${money(value)}</b><span>${isW ? 'per prendere tutto' : 'valore'}</span></div><div class="tot"><b>${numFmt.format(wishN)}</b><span>${isW ? (wishN === 1 ? 'desiderio' : 'desideri') : wishN === 1 ? 'carta' : 'carte'}</span></div>` : '';
+  const share = $('trade-share');
+  share.hidden = !(!isW && list.length);
+  share.textContent = filtered ? `Manda l'elenco (${numFmt.format(wishN)} ${wishN === 1 ? 'carta filtrata' : 'carte filtrate'})` : "Manda l'elenco degli scambi";
   // Negli Scambi il «×» è il numero di copie che si danno (dei doppioni una resta a voi).
-  $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : wishTab === 'wish' ? tileHtml(it, wishMark(it)) : tileHtml(it, '', tradeQty(it)))).join('');
+  $('wish-grid').innerHTML = list.map((it) => (isSealed(it) ? wishSealedTile(it) : isW ? tileHtml(it, wishMark(it)) : tileHtml(it, '', tradeQty(it)))).join('');
   const empty = $('wish-empty');
   empty.hidden = list.length > 0;
-  empty.innerHTML = wishTab === 'wish'
-    ? '<b>Nessun desiderio, per ora</b>'
-    : '<b>Niente da scambiare, per ora</b>';
+  empty.innerHTML = base.length
+    ? (q.trim() && !act.length ? `<b>Nessun risultato</b>Niente corrisponde a «${esc(q.trim())}».` : '<b>Nessuna carta con questi filtri</b>')
+    : isW ? '<b>Nessun desiderio, per ora</b>' : '<b>Niente da scambiare, per ora</b>';
+}
+function openWishFilters() {
+  const isW = wishTab === 'wish', F = isW ? wishF : tradeF, base = wishBase();
+  const cards = base.filter((i) => !isSealed(i));
+  const uniq = (f) => [...new Set(cards.map(f).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
+  const sets = [...new Set(cards.map((i) => i.setId))].map((id) => setInfo(id) || { id, name: id, order: -1 }).sort((a, b) => b.order - a.order);
+  const langs = ['it', 'en', 'ja'].filter((l) => cards.some((i) => i.lang === l));
+  const chipRow = (key, values, labels) => `<div class="chips">${values.map((v, i) => `<button class="chip${F[key] === v ? ' on' : ''}" data-wf="${key}" data-v="${esc(v)}">${esc(labels ? labels[i] : v)}</button>`).join('')}</div>`;
+  const sorts = isW ? WISH_SORTS : TRADE_SORTS;
+  const L = openLayer('', { onClose: () => renderWish() });
+  const draw = () => {
+    L.sheet.innerHTML = `${sheetHead(isW ? 'Filtri dei desideri' : 'Filtri degli scambi')}
+      ${isW && base.some(isSealed) ? `<div class="field"><label>Mostra</label>${chipRow('kind', ['cards', 'sealed'], ['Solo carte', 'Solo sigillati'])}</div>` : ''}
+      <div class="field"><label>Ordina per</label>${chipRow('sort', sorts.map((x) => x[0]), sorts.map((x) => x[1]))}</div>
+      ${langs.length > 1 ? `<div class="field"><label>Lingua</label>${chipRow('lang', langs, langs.map((l) => LANGS[l]))}</div>` : ''}
+      ${sets.length ? `<div class="field"><label for="wf-set">Espansione</label><select id="wf-set"><option value="">Tutte</option>${sets.map((s) => `<option value="${esc(s.id)}"${F.set === s.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>` : ''}
+      ${!isW && uniq((i) => catLabel(i.category)).length ? `<div class="field"><label>Tipo</label>${chipRow('category', uniq((i) => catLabel(i.category)))}</div>` : ''}
+      ${!isW && uniq((i) => rarLabel(i.rarity)).length ? `<div class="field"><label>Rarità</label>${chipRow('rarity', uniq((i) => rarLabel(i.rarity)))}</div>` : ''}
+      ${!isW ? `<div class="field"><label>Condizione</label>${chipRow('cond', CONDS.map((c) => c[0]).filter((c) => cards.some((i) => i.cond === c)))}</div>` : ''}
+      ${!isW ? `<div class="field"><label>Provenienza</label>${chipRow('src', ['dupes', 'manual'], ['Solo doppioni', 'Solo segnate a mano'])}</div>` : ''}
+      ${isW ? `<div class="toggle-row"><span>Solo con prezzo massimo</span><label class="switch"><input type="checkbox" id="wf-hasmax"${F.hasMax ? ' checked' : ''}><i></i></label></div>
+      <div class="toggle-row"><span>Solo sotto il prezzo massimo</span><label class="switch"><input type="checkbox" id="wf-under"${F.under ? ' checked' : ''}><i></i></label></div>` : ''}
+      <div class="sheet-actions"><button class="btn ghost" id="wf-reset">Azzera i filtri</button><button class="btn primary" data-close>Mostra</button></div>`;
+  };
+  draw();
+  L.sheet.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-wf]');
+    if (b) {
+      const k = b.dataset.wf, v = b.dataset.v;
+      F[k] = k === 'sort' ? v : (F[k] === v ? '' : v);
+      if (k === 'sort') setPref(isW ? 'wishSort' : 'tradeSort', v);
+      draw();
+    } else if (e.target.id === 'wf-reset') {
+      for (const k of Object.keys(F)) if (k !== 'sort') F[k] = typeof F[k] === 'boolean' ? false : '';
+      draw();
+    }
+  });
+  L.sheet.addEventListener('change', (e) => {
+    if (e.target.id === 'wf-set') F.set = e.target.value;
+    if (e.target.id === 'wf-hasmax') F.hasMax = e.target.checked;
+    if (e.target.id === 'wf-under') F.under = e.target.checked;
+  });
 }
 
 /* Scambi: un messaggio con l'elenco delle carte da scambiare, da incollare su WhatsApp o Telegram. */
 function tradeText() {
-  const list = owned().filter(isTrade).sort((a, b) => a.name.localeCompare(b.name, 'it'));
+  const list = wishTab === 'trade' ? wishList() : owned().filter(isTrade).sort((a, b) => a.name.localeCompare(b.name, 'it'));
   let tot = 0;
   const rows = list.map((it) => {
     const s = setInfo(it.setId), u = unitValue(it), t = tradeQty(it);
@@ -4440,6 +4552,15 @@ function bind() {
   $('totals').addEventListener('click', (e) => { if (e.target.closest('#tot-sets')) showScreen('sets'); else if (e.target.closest('#tot-val')) openValueHistory(); });
   $('sets-back').onclick = () => showScreen('collection');
   bindPhoto();
+  $('wish-q').addEventListener('input', debounce(() => { if (wishTab === 'wish') wishQ = $('wish-q').value; else tradeQ = $('wish-q').value; renderWish(); }, 150));
+  $('wish-filters').onclick = openWishFilters;
+  $('wish-active').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-wrm]');
+    if (!b) return;
+    const F = wishTab === 'wish' ? wishF : tradeF, k = b.dataset.wrm;
+    F[k] = typeof F[k] === 'boolean' ? false : '';
+    renderWish();
+  });
   $('wish-grid').addEventListener('click', (e) => { const t = e.target.closest('[data-item]'); if (t) openItem(t.dataset.item, [...$('wish-grid').querySelectorAll('[data-item]')].map((b) => b.dataset.item)); });
   document.querySelectorAll('.col-tabs').forEach((el) => el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');
