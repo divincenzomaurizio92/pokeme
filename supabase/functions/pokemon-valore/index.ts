@@ -1,4 +1,5 @@
-// PokeME · funzione «pokemon-valore» (21/12/2026: i Desideri usano il «Da» di Cardmarket se la condizione voluta è GD o peggio).
+// PokeME · funzione «pokemon-valore» (21/12/2026: i Desideri usano il «Da» di Cardmarket se la condizione voluta è GD o peggio;
+// 24/12/2026: 📈 📉 📗 non partono più su Telegram, si leggono solo nel riepilogo della domenica).
 // La chiama pg_cron ogni ora con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»), e decide da sola cosa fare:
 //  · di notte, dalle 5 (ora di Roma), una volta al giorno: valore della collezione in pokemon_value_history
 //    (carte con i prezzi Cardmarket da TCGdex, come nell'app; sigillati: prezzo Cardmarket del prodotto collegato, poi negozi collegati
@@ -187,11 +188,11 @@ async function night(col: string, day: string, dry: boolean) {
       if (a > 0 && b && b - a >= RISE_EUR && b >= a * (1 + RISE_PCT)) {
         const txt = `📈 ${label(i)} è salita del ${Math.round((b / a - 1) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
         rises.push(txt);
-        if (!dry) await addAlert("rise", `rise:${col}:${k}:${week}`, txt);
+        if (!dry) await addAlert("rise", `rise:${col}:${k}:${week}`, txt, true);
       } else if (a >= FALL_MIN && b && b <= a * (1 - FALL_PCT)) {
         const txt = `📉 ${label(i)} è scesa del ${Math.round((1 - b / a) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
         falls.push(txt);
-        if (!dry) await addAlert("fall", `fall:${col}:${k}:${week}`, txt);
+        if (!dry) await addAlert("fall", `fall:${col}:${k}:${week}`, txt, true);
       }
     }
   }
@@ -206,11 +207,11 @@ async function night(col: string, day: string, dry: boolean) {
       if (a > 0 && b && b - a >= RISE_EUR && b >= a * (1 + RISE_PCT)) {
         const txt = `📈 ${nome} è salito del ${Math.round((b / a - 1) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
         rises.push(txt);
-        if (!dry) await addAlert("rise", `rise:${col}:${k}:${week}`, txt);
+        if (!dry) await addAlert("rise", `rise:${col}:${k}:${week}`, txt, true);
       } else if (a >= FALL_MIN && b && b <= a * (1 - FALL_PCT)) {
         const txt = `📉 ${nome} è sceso del ${Math.round((1 - b / a) * 100)}% in una settimana: ${money(a)} → ${money(b)}`;
         falls.push(txt);
-        if (!dry) await addAlert("fall", `fall:${col}:${k}:${week}`, txt);
+        if (!dry) await addAlert("fall", `fall:${col}:${k}:${week}`, txt, true);
       }
     }
   }
@@ -230,7 +231,7 @@ async function night(col: string, day: string, dry: boolean) {
       if (!(a > 0) || !b || a - b < DEX_EUR || b > a * (1 - DEX_PCT)) continue;
       const txt = `📗 ${label(i)} manca nel Pokédex (#${i.dex}) ed è scesa del ${Math.round((1 - b / a) * 100)}% in una settimana: ${money(a)} → ${money(b)}\n${cmLink(i.name)}`;
       dexed.push(txt);
-      if (!dry) await addAlert("dex", `dex:${col}:${i.id}:${week}`, txt);
+      if (!dry) await addAlert("dex", `dex:${col}:${i.id}:${week}`, txt, true);
     }
   }
   if (!dry) await db("pokemon_value_history?on_conflict=collection_id,day", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([row]) });
@@ -294,6 +295,9 @@ async function sunday(col: string, day: string, dry: boolean) {
     const parts = [n("rise") && `${n("rise")} salite`, n("fall") && `${n("fall")} scese`, n("wish") && `${n("wish")} desideri sotto il prezzo massimo`,
       n("dex") && `${n("dex")} desideri per il Pokédex scesi`, n("card") && `${n("card")} desideri in vendita nei negozi`].filter(Boolean);
     r.push("", `🔔 Avvisi sulle carte in settimana: ${parts.join(", ")}`);
+    // Salite, discese e desideri del Pokédex non arrivano più durante la settimana (24/12/2026): qui per esteso, senza i link.
+    const quiet = cardAlerts.filter((a: any) => ["rise", "fall", "dex"].includes(a.kind)).map((a: any) => String(a.text).split("\n")[0]);
+    if (quiet.length) r.push(...quiet.slice(0, 12), ...(quiet.length > 12 ? [`… e altri ${quiet.length - 12}`] : []));
   }
   // Offerte: i cali di prezzo dei sigillati della settimana, ancora validi (prodotto disponibile e allo stesso prezzo).
   const drops = (await db(`pokemon_alerts?select=dedupe_key,text,shop,pid&kind=eq.drop&created_at=gte.${encodeURIComponent(new Date(since).toISOString())}&order=id.desc&limit=500`)) || [];

@@ -1,13 +1,14 @@
-// PokeME · funzione «pokemon-negozi» (Fase 3, 20/12/2026).
+// PokeME · funzione «pokemon-negozi» (Fase 3, 20/12/2026; dal 24/12/2026 su Telegram solo gli avvisi chiesti: 🎯 🃏 🔻 ✅).
 // La chiama pg_cron ogni 30 minuti con l'intestazione x-cron-key (la chiave sta nel Vault, «pokemon_cron_key»).
 // Legge i prodotti Pokémon dei negozi, li salva in pokemon_shop_products e prepara gli avvisi in pokemon_alerts:
 //  · 🔻 sotto la soglia e ✅ di nuovo disponibile, per i sigillati nei Desideri con «watch» {shop, pid, max, back}:
 //    si guarda lo stesso prodotto in TUTTI i negozi (riconosciuto dal nome, come nell'app: sameProduct);
 //  · 📉 cali di prezzo dei sigillati: salvati senza mandarli, servono al riepilogo della domenica (pokemon-valore);
 //  · 🃏 carte dei Desideri messe in vendita come carte singole (stessa lingua, stesso nome e numero), una volta per prodotto;
-//  · 🆕 novità e preordini di sigillati (italiano, giapponese e lingua non indicata; niente carte singole, accessori, contenitori né gadget).
+//  · 🆕 novità e preordini di sigillati (italiano, giapponese e lingua non indicata; niente carte singole, accessori, contenitori né gadget):
+//    salvate senza mandarle (24/12/2026: Maurizio vuole solo gli avvisi che chiede; le novità si vedono in PokeME → Negozi).
 // Avvisi solo a Maurizio, con il bot dell'Hub (TELEGRAM_BOT_TOKEN; il numero si legge da budget_telegram_users, senza cambiarlo).
-// Di notte (23–8, ora di Roma) gli avvisi restano in attesa; alle 8 un messaggio unico con la notte e le novità del giorno prima.
+// Si mandano solo SENT_KINDS. Di notte (23–8, ora di Roma) restano in attesa; alle 8 un messaggio unico, solo se di notte ne è scattato qualcuno.
 // Body facoltativo: {"prova": true} → manda un messaggio di prova; {"solo_lettura": true} → legge i negozi e risponde, senza salvare né mandare.
 const SB = Deno.env.get("SUPABASE_URL")!, SK = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const H = { apikey: SK, Authorization: `Bearer ${SK}`, "Content-Type": "application/json" };
@@ -20,6 +21,9 @@ async function db(path: string, init: RequestInit = {}) {
 const out = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
 const UA = { "User-Agent": "Mozilla/5.0 (compatible; PokeME/1.0; controllo prezzi per uso personale)", Accept: "application/json" };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Gli unici avvisi che partono su Telegram: quelli che Maurizio chiede dall'app (🎯 desiderio sotto il massimo, 🃏 desiderio in vendita,
+// 🔻 sigillato sotto la soglia, ✅ sigillato di nuovo disponibile). Gli altri restano in pokemon_alerts per il riepilogo della domenica.
+const SENT_KINDS = ["wish", "card", "under", "back"];
 
 // lang: lingua da usare quando il titolo non la dice (negozi che vendono quasi solo quella).
 // cats: categorie da leggere (Zaffiro: numeri delle categorie dei sigillati).
@@ -329,7 +333,7 @@ Deno.serve(async (req) => {
   let b: any = {};
   try { b = await req.json(); } catch { /* nessun body */ }
   if (b?.prova) {
-    const sent = await telegram("✅ PokeME: prova degli avvisi dei negozi. Da adesso qui arrivano prezzi sotto soglia, prodotti tornati disponibili e novità.");
+    const sent = await telegram("✅ PokeME: prova degli avvisi dei negozi. Da adesso qui arrivano solo gli avvisi che chiedi: desideri sotto il massimo o in vendita, sigillati sotto soglia o tornati disponibili.");
     return out({ ok: sent });
   }
 
@@ -399,9 +403,9 @@ Deno.serve(async (req) => {
     // Novità: una per messaggio fino a 10 per negozio; oltre, un solo riepilogo (protezione contro le raffiche).
     nuovi = novita.length;
     if (novita.length > 10) {
-      await addAlert("new", `newmany:${s.id}:${now.slice(0, 13)}`, `🆕 ${s.nome}: ${novita.length} sigillati nuovi in elenco. Li vedi in PokeME → Negozi, ordinati per Novità.`, s.id);
+      await addAlert("new", `newmany:${s.id}:${now.slice(0, 13)}`, `🆕 ${s.nome}: ${novita.length} sigillati nuovi in elenco. Li vedi in PokeME → Negozi, ordinati per Novità.`, s.id, undefined, true);
     } else {
-      for (const p of novita) await addAlert("new", `new:${p.shop}:${p.pid}`, `🆕 ${p.preorder ? "Preordine" : "Nuovo"} da ${s.nome}: ${p.title} — ${money(p.price)}${p.available ? "" : " (non ancora disponibile)"}\n${p.url}`, p.shop, p.pid);
+      for (const p of novita) await addAlert("new", `new:${p.shop}:${p.pid}`, `🆕 ${p.preorder ? "Preordine" : "Nuovo"} da ${s.nome}: ${p.title} — ${money(p.price)}${p.available ? "" : " (non ancora disponibile)"}\n${p.url}`, p.shop, p.pid, true);
     }
     // Salvataggio: i nuovi con la data di prima vista, i già noti senza toccarla.
     const strip = (r: any) => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined));
@@ -443,22 +447,17 @@ Deno.serve(async (req) => {
     await addAlert("card", `card:${i.id}:${p.shop}:${p.pid}`, `🃏 ${i.name} (${i.setName || i.setId} ${i.n}) dei vostri Desideri è in vendita da ${nome}: ${p.title} — ${money(p.price)}\n${p.url}`, p.shop, p.pid);
   }
 
-  // 3) Invio: di giorno subito; di notte in attesa; alle 8 il messaggio del mattino.
+  // 3) Invio, solo degli avvisi chiesti (SENT_KINDS): di giorno subito; di notte in attesa; alle 8 il messaggio del mattino, se c'è qualcosa.
   const { hour, day } = rome();
   let inviati = 0;
   if (hour >= 8 && hour < 23) {
     const digestKey = `digest:${day}`;
     const done = await db(`pokemon_alerts?select=id&dedupe_key=eq.${encodeURIComponent(digestKey)}`);
-    const pending = await db("pokemon_alerts?select=id,kind,text&sent_at=is.null&kind=not.in.(digest,drop,week)&order=id.asc&limit=200");
+    const pending = await db(`pokemon_alerts?select=id,kind,text&sent_at=is.null&kind=in.(${SENT_KINDS.join(",")})&order=id.asc&limit=200`);
     if (!done?.length) {
-      // Messaggio del mattino: avvisi della notte + tutte le novità del giorno prima.
-      const y = rome(new Date(Date.now() - 864e5)).day;
-      const since = new Date(Date.now() - 2 * 864e5).toISOString();
-      const ieri = ((await db(`pokemon_alerts?select=text,created_at&kind=eq.new&created_at=gte.${encodeURIComponent(since)}&order=id.asc&limit=300`)) || [])
-        .filter((a: any) => rome(new Date(a.created_at)).day === y).slice(0, 100);
+      // Messaggio del mattino: solo gli avvisi chiesti scattati di notte (niente più «Novità di ieri», dal 24/12/2026).
       const righe: string[] = [];
-      if (pending?.length) righe.push(`🌙 Stanotte (${pending.length}):`, ...pending.map((a: any) => a.text), "");
-      if (ieri?.length) righe.push(`📋 Novità di ieri (${ieri.length}):`, ...ieri.map((a: any) => a.text.replace(/^🆕 /, "• ")));
+      if (pending?.length) righe.push(`🌙 Stanotte (${pending.length}):`, ...pending.map((a: any) => a.text));
       const testo = righe.length ? `☀️ Buongiorno da PokeME\n\n${righe.join("\n")}` : "";
       const sent = testo ? await telegram(testo) : true;
       if (sent) {
